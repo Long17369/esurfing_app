@@ -299,7 +299,7 @@ class _WifiCard extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      '等待连接 ${controller.waitingForWifiSsid}…连上后会自动登录',
+                      controller.wifiWaitingMessage,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),

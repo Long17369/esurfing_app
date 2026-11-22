@@ -6,11 +6,16 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:esurfing_app/src/data/config_repository.dart';
+import 'package:esurfing_app/src/data/credential_store.dart';
 import 'package:esurfing_app/src/data/log_repository.dart';
 import 'package:esurfing_app/src/ffi/esf_models.dart';
 import 'package:esurfing_app/src/ffi/esf_types.dart';
 import 'package:esurfing_app/src/platform/android_shell.dart';
+import 'package:esurfing_app/src/platform/wifi_shell.dart';
+import 'package:esurfing_app/src/state/app_controller.dart';
 import 'package:esurfing_app/src/state/host_client.dart';
+import 'package:esurfing_app/src/state/wifi_rules.dart';
 
 import 'android_loopback_fixture.dart';
 
@@ -46,6 +51,7 @@ class _SessionCheckState extends State<_SessionCheck>
   int _destroyCalls = 0;
   String _version = '';
   String _logCheck = '';
+  Map<String, Object?>? _wifiLoginCheck;
 
   @override
   void initState() {
@@ -81,6 +87,9 @@ class _SessionCheckState extends State<_SessionCheck>
           return;
         case 'exportLogs':
           await _checkLogs(export: true);
+          return;
+        case 'wifiLoginCheck':
+          await _checkWifiLogin();
           return;
         default:
           throw StateError('Unknown isolated command ${call.method}');
@@ -165,6 +174,7 @@ class _SessionCheckState extends State<_SessionCheck>
         'requests': _counts,
         'error': _error,
         'logCheck': _logCheck,
+        'wifiLoginCheck': _wifiLoginCheck,
         'logPath': _logs.logFilePath,
       }),
     );
@@ -220,5 +230,98 @@ class _SessionCheckState extends State<_SessionCheck>
       _logCheck = 'error: $error';
     }
     await _report();
+  }
+
+  Future<void> _checkWifiLogin() async {
+    final status = await WifiShell.status();
+    final initial = await WifiShell.networkSnapshot();
+    final route = selectWifiRoute(initial, status.ssid);
+    final host = _RouteCheckHost();
+    final evidence = <String, Object?>{
+      'ssidKnown': status.ssid.isNotEmpty,
+      'permissionGranted': initial.permissionGranted,
+      'hasMatchingLink':
+          status.ssid.isNotEmpty &&
+          initial.networks.any((network) => network.ssid == status.ssid),
+      'hasReadyIpv4Link': initial.networks.any((network) => network.ready),
+      'initialRouteReady': route != null,
+    };
+    if (status.ssid.isNotEmpty) {
+      final dir = await Directory.systemTemp.createTemp('wifi-login-check-');
+      try {
+        final repository = await ConfigRepository.open(directory: dir);
+        await repository.save(
+          AppConfig(
+            clientId: 'isolated-route-check',
+            activeAccountId: 'isolated',
+            accounts: [
+              AccountProfile(
+                id: 'isolated',
+                account: 'isolated-wifi-check',
+                wifiSsid: status.ssid,
+                keepEnabled: false,
+              ),
+            ],
+          ),
+        );
+        final controller = AppController(
+          configRepository: repository,
+          credentials: _RouteCheckCredentials(),
+          logs: _RouteCheckLogs(),
+          host: host,
+          // Delay event delivery so only the direct snapshot can provide the
+          // actual device route during this simulated first click.
+          wifiEvents: const Stream<WifiNetworkSnapshot>.empty(),
+        );
+        try {
+          await controller.initialize();
+          await controller.loginWithWifi();
+          evidence['connects'] = host.connects;
+          evidence['sameWifiRoute'] =
+              route != null && host.route?.sameRoute(route) == true;
+          evidence['waiting'] = controller.waitingForWifi;
+        } finally {
+          await controller.shutdown();
+          controller.dispose();
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    }
+    _wifiLoginCheck = evidence;
+    await _report();
+  }
+}
+
+class _RouteCheckCredentials extends CredentialStore {
+  @override
+  Future<String?> read(String account) async => 'not-a-real-password';
+}
+
+class _RouteCheckLogs extends LogRepository {
+  @override
+  Future<void> init() async {}
+}
+
+class _RouteCheckHost extends HostClient {
+  int connects = 0;
+  SessionWifiRoute? route;
+
+  @override
+  Future<void> start() async {}
+
+  @override
+  Future<Map<String, Object?>> send(
+    String type, [
+    Map<String, Object?> payload = const {},
+  ]) async {
+    if (type == 'version') return {'version': 'isolated', 'wifiRecovery': true};
+    if (type == 'connect') {
+      connects++;
+      route = SessionParams.fromMap(payload).wifiRoute;
+      // Stop at the authentication boundary; never contact this Wi-Fi.
+      return {'ok': false, 'errorMessage': 'isolated route captured'};
+    }
+    return {};
   }
 }

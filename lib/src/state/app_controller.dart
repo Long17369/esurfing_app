@@ -20,6 +20,8 @@ class AppController extends ChangeNotifier {
   final LogRepository logs;
   final HostClient _host;
   final Stream<WifiNetworkSnapshot>? _wifiEvents;
+  final Future<WifiNetworkSnapshot> Function() _readWifiNetworks;
+  final Future<WifiStatus> Function() _readWifiStatus;
 
   AppController({
     required this.configRepository,
@@ -27,7 +29,11 @@ class AppController extends ChangeNotifier {
     required this.logs,
     HostClient? host,
     this._wifiEvents,
-  }) : _host = host ?? HostClient();
+    Future<WifiNetworkSnapshot> Function()? readWifiNetworks,
+    Future<WifiStatus> Function()? readWifiStatus,
+  }) : _host = host ?? HostClient(),
+       _readWifiNetworks = readWifiNetworks ?? WifiShell.networkSnapshot,
+       _readWifiStatus = readWifiStatus ?? WifiShell.status;
 
   static const MethodChannel _android = MethodChannel('esurfing/android');
 
@@ -49,8 +55,10 @@ class AppController extends ChangeNotifier {
   SessionWifiRoute? _sentWifiRoute;
   int? _lastSessionWifiHandle;
   Timer? _wifiTimer;
-  bool _wifiPolling = false;
-  String _pendingWifiSsid = '';
+  Future<void>? _wifiPoll;
+  bool _checkingWifiLogin = false;
+  int _wifiNetworkRevision = 0;
+  AccountProfile? _pendingWifiAccount;
   DateTime? _pendingWifiDeadline;
   String _autoLoginSsidDone = '';
   bool _loginInFlight = false;
@@ -91,7 +99,7 @@ class AppController extends ChangeNotifier {
   WifiStatus get wifi => _wifi;
 
   /// 当前平台是否实现了 Wi-Fi 联动。
-  bool get wifiSupported => WifiShell.supported;
+  bool get wifiSupported => WifiShell.supported || _wifiEvents != null;
 
   /// 当前连接的 SSID；未连接或没权限时为空。
   String get currentSsid => _wifi.ssid;
@@ -103,9 +111,21 @@ class AppController extends ChangeNotifier {
   bool get onTargetWifi => targetSsid.isNotEmpty && currentSsid == targetSsid;
 
   /// 是否正在「点登录 → 等系统连上目标 Wi-Fi → 再登录」。
-  bool get waitingForWifi => _pendingWifiSsid.isNotEmpty;
+  bool get waitingForWifi => _pendingWifiAccount != null;
 
-  String get waitingForWifiSsid => _pendingWifiSsid;
+  String get waitingForWifiSsid => _pendingWifiAccount?.wifiSsid.trim() ?? '';
+
+  bool _wifiAssociated(String ssid) =>
+      currentSsid == ssid || _wifiNetworks.networks.any((n) => n.ssid == ssid);
+
+  String get wifiWaitingMessage {
+    final target = waitingForWifiSsid;
+    if (!_wifi.permissionGranted && !_wifiNetworks.permissionGranted) {
+      return '等待精确位置权限以识别 Wi-Fi $target';
+    }
+    if (_wifiAssociated(target)) return '已连接 Wi-Fi $target，正在等待网络可用';
+    return '等待连接 Wi-Fi $target，连上后会自动登录';
+  }
 
   /// 保活间隔的人话描述：<=0 表示跟随核心内置默认（10 秒）。
   static String keepIntervalLabel(double seconds) {
@@ -205,7 +225,9 @@ class AppController extends ChangeNotifier {
   /// 唤起系统 Wi-Fi 面板让用户点一下，然后轮询 SSID，一旦连上目标 Wi-Fi
   /// 就自动继续登录 —— 对用户来说仍然是「点一次登录」。
   Future<void> loginWithWifi() async {
-    if (!_canLogin()) return;
+    if (_disposed || _checkingWifiLogin || waitingForWifi || !_canLogin()) {
+      return;
+    }
     final account = activeAccount;
     if (account == null) {
       _fail('请先添加账号');
@@ -217,40 +239,63 @@ class AppController extends ChangeNotifier {
       return;
     }
     final target = account.wifiSsid.trim();
-    if (target.isEmpty || !account.wifiConnectOnLogin || !WifiShell.supported) {
+    if (target.isEmpty || !account.wifiConnectOnLogin || !wifiSupported) {
       await login();
       return;
     }
 
-    await _pollWifi();
-    if (_routeForSsid(target) != null) {
-      await login();
-      return;
-    }
-
-    final needsPermission = !_wifi.permissionGranted;
-    if (needsPermission) {
-      await WifiShell.requestPermission();
+    _checkingWifiLogin = true;
+    bool stillCurrent() =>
+        !_disposed && !_logoutInFlight && identical(account, activeAccount);
+    try {
       await _pollWifi();
+      await _refreshWifiNetworks();
+      if (!stillCurrent()) return;
       if (_routeForSsid(target) != null) {
+        _autoLoginSsidDone = target;
         await login();
         return;
       }
+      final needsPermission =
+          !_wifi.permissionGranted && !_wifiNetworks.permissionGranted;
+      if (needsPermission) {
+        await WifiShell.requestPermission();
+        await _pollWifi();
+        await _refreshWifiNetworks();
+        if (!stillCurrent()) return;
+        if (_routeForSsid(target) != null) {
+          _autoLoginSsidDone = target;
+          await login();
+          return;
+        }
+      }
+      _pendingWifiAccount = account;
+      _pendingWifiDeadline = DateTime.now().add(const Duration(seconds: 120));
+      logs.add(wifiWaitingMessage);
+      notifyListeners();
+      if (!needsPermission &&
+          !_wifiAssociated(target) &&
+          !(currentSsid.isEmpty &&
+              _wifiNetworks.networks.any((network) => network.ssid.isEmpty))) {
+        await WifiShell.openPanel();
+      }
+    } finally {
+      _checkingWifiLogin = false;
+      if (stillCurrent()) _maybeContinueWifiLogin();
     }
-    _pendingWifiSsid = target;
-    _pendingWifiDeadline = DateTime.now().add(const Duration(seconds: 120));
-    logs.add('等待连接 Wi-Fi $target：已在系统面板里选好后会自动继续登录');
-    notifyListeners();
-    if (!needsPermission && currentSsid != target) await WifiShell.openPanel();
   }
 
   /// 放弃「等待 Wi-Fi → 自动登录」。
   void cancelWaitingForWifi() {
-    if (_pendingWifiSsid.isEmpty) return;
-    logs.add('已取消等待 Wi-Fi $_pendingWifiSsid');
-    _pendingWifiSsid = '';
-    _pendingWifiDeadline = null;
+    if (!waitingForWifi) return;
+    logs.add('已取消等待 Wi-Fi $waitingForWifiSsid');
+    _clearWifiWait();
     notifyListeners();
+  }
+
+  void _clearWifiWait() {
+    _pendingWifiAccount = null;
+    _pendingWifiDeadline = null;
   }
 
   /// 一次性读取当前 SSID（账号编辑页的「用当前 Wi-Fi」用）。
@@ -273,16 +318,15 @@ class AppController extends ChangeNotifier {
   void _restartWifiWatch() {
     _wifiTimer?.cancel();
     _wifiTimer = null;
-    final needed =
-        (_wifiEvents != null || WifiShell.supported) &&
-        _config.accounts.any((a) => a.wifiEnabled);
+    if (!identical(_pendingWifiAccount, activeAccount)) _clearWifiWait();
+    final needed = wifiSupported && _config.accounts.any((a) => a.wifiEnabled);
     if (!needed) {
       unawaited(_wifiNetworkSubscription?.cancel());
       _wifiNetworkSubscription = null;
+      _wifiNetworkRevision++;
       _wifiNetworks = WifiNetworkSnapshot.unsupported;
       _wifi = WifiStatus.unsupported;
-      _pendingWifiSsid = '';
-      _pendingWifiDeadline = null;
+      _clearWifiWait();
       return;
     }
     _wifiNetworkSubscription ??= (_wifiEvents ?? WifiShell.networkEvents)
@@ -300,18 +344,26 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  Future<void> _pollWifi() async {
-    if (_wifiPolling || !WifiShell.supported) return;
-    _wifiPolling = true;
+  Future<void> _pollWifi() => wifiSupported
+      ? (_wifiPoll ??= _readAndApplyWifiStatus())
+      : Future.value();
+
+  Future<void> _readAndApplyWifiStatus() async {
     try {
       final previous = _wifi;
-      final next = await WifiShell.status();
+      final next = await _readWifiStatus();
       if (_disposed) return;
       _wifi = next;
       _onWifiUpdated(previous, next);
     } finally {
-      _wifiPolling = false;
+      _wifiPoll = null;
     }
+  }
+
+  Future<void> _refreshWifiNetworks() async {
+    final revision = _wifiNetworkRevision;
+    final snapshot = await _readWifiNetworks();
+    if (revision == _wifiNetworkRevision) _onWifiNetworks(snapshot);
   }
 
   void _onWifiUpdated(WifiStatus previous, WifiStatus next) {
@@ -337,6 +389,7 @@ class AppController extends ChangeNotifier {
 
   void _onWifiNetworks(WifiNetworkSnapshot state) {
     if (_disposed || _wifiNetworkSubscription == null) return;
+    _wifiNetworkRevision++;
     _wifiNetworks = state;
     _updateSessionWifi();
     _maybeContinueWifiLogin();
@@ -371,25 +424,28 @@ class AppController extends ChangeNotifier {
   }
 
   void _maybeContinueWifiLogin() {
-    if (_logoutInFlight) return;
-    if (_pendingWifiSsid.isNotEmpty) {
-      if (_routeForSsid(_pendingWifiSsid) != null) {
-        final target = _pendingWifiSsid;
-        _pendingWifiSsid = '';
-        _pendingWifiDeadline = null;
+    if (_logoutInFlight || _checkingWifiLogin) return;
+    if (waitingForWifi) {
+      if (!identical(_pendingWifiAccount, activeAccount)) {
+        _clearWifiWait();
+        return;
+      }
+      final target = waitingForWifiSsid;
+      if (_routeForSsid(target) != null) {
+        _clearWifiWait();
         // 先占位，避免同一个 tick 里 _maybeAutoLoginOnWifi 再派发一次登录。
         _autoLoginSsidDone = target;
-        logs.add('已连上 Wi-Fi $target，继续登录');
+        logs.add('Wi-Fi $target 已可用，继续登录');
         unawaited(login());
       } else if (_pendingWifiDeadline != null &&
           DateTime.now().isAfter(_pendingWifiDeadline!)) {
-        final target = _pendingWifiSsid;
-        _pendingWifiSsid = '';
-        _pendingWifiDeadline = null;
+        _clearWifiWait();
         _fail(
-          _wifi.permissionGranted
-              ? '等待 Wi-Fi $target 超时，请确认系统定位已开启，再手动连接并登录'
-              : '无法识别目标 Wi-Fi：请授予精确位置权限后重试',
+          !_wifi.permissionGranted && !_wifiNetworks.permissionGranted
+              ? '无法识别目标 Wi-Fi：请授予精确位置权限后重试'
+              : _wifiAssociated(target)
+              ? '已连接 Wi-Fi $target，但网络仍不可用，请检查 IP 地址和系统定位后重试'
+              : '等待 Wi-Fi $target 超时，请检查系统定位和 Wi-Fi 连接后重试',
         );
       }
       return;
@@ -503,7 +559,7 @@ class AppController extends ChangeNotifier {
     try {
       final target = account.wifiSsid.trim();
       var route = _routeForSsid(target);
-      if (WifiShell.supported &&
+      if (wifiSupported &&
           target.isNotEmpty &&
           account.wifiConnectOnLogin &&
           route == null) {
@@ -657,8 +713,7 @@ class AppController extends ChangeNotifier {
         handle: handle,
       );
     }
-    _pendingWifiSsid = '';
-    _pendingWifiDeadline = null;
+    _clearWifiWait();
     _clearWifiSession();
     _lastError = '';
     notifyListeners();
