@@ -65,7 +65,7 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _index = 0;
-  int? _backgroundDestroyMinutes;
+  (bool, int)? _backgroundUiSettings;
   StreamSubscription<void>? _backgroundUiRemoved;
 
   @override
@@ -73,7 +73,7 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     if (!AndroidShell.supported) return;
     _backgroundUiRemoved = AndroidShell.backgroundUiRemoved.listen((_) {
-      widget.controller.logs.add('已达到后台隐藏时间，销毁界面（保活继续）');
+      widget.controller.logs.add('已达到后台界面销毁时间（不停止保活）');
     });
     widget.controller.addListener(_syncBackgroundUiSettings);
     _syncBackgroundUiSettings();
@@ -101,12 +101,14 @@ class _AppShellState extends State<AppShell> {
 
   void _syncBackgroundUiSettings() {
     final ui = widget.controller.config.ui;
-    final minutes = ui.hideInBackground && ui.backgroundDestroyMinutes > 0
+    final minutes =
+        ui.autoDestroyBackgroundUi && ui.backgroundDestroyMinutes > 0
         ? ui.backgroundDestroyMinutes
         : 0;
-    if (_backgroundDestroyMinutes == minutes) return;
-    _backgroundDestroyMinutes = minutes;
-    unawaited(AndroidShell.setBackgroundDestroyMinutes(minutes));
+    final settings = (ui.hideInBackground, minutes);
+    if (_backgroundUiSettings == settings) return;
+    _backgroundUiSettings = settings;
+    unawaited(AndroidShell.setBackgroundUiSettings(settings.$1, settings.$2));
   }
 
   static const _destinations = [

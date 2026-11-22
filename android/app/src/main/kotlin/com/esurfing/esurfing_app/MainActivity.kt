@@ -1,6 +1,7 @@
 package com.esurfing.esurfing_app
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -38,6 +39,13 @@ class MainActivity : FlutterActivity() {
     override fun onPause() {
         (application as EsurfingApplication).pauseActivity(this)
         super.onPause()
+    }
+
+    @Deprecated("Required for the system document picker result")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        (application as EsurfingApplication).onLogDocumentResult(requestCode, resultCode, data)
     }
 
     override fun onStop() {

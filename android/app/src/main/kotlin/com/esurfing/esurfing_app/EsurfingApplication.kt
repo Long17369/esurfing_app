@@ -2,6 +2,8 @@ package com.esurfing.esurfing_app
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,6 +18,7 @@ import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.IOException
+import java.io.File
 import java.net.Proxy
 import java.net.URL
 import java.util.concurrent.Executors
@@ -30,9 +33,17 @@ open class EsurfingApplication : android.app.Application() {
         private set
 
     private var androidChannel: MethodChannel? = null
-    private val activityHost = ActivityHost {
+    @Suppress("DEPRECATION")
+    private val activityHost = ActivityHost(setExcluded = { activity, excluded ->
+        getSystemService(ActivityManager::class.java).appTasks
+            .firstOrNull { it.taskInfo.persistentId == activity.taskId }
+            ?.setExcludeFromRecents(excluded)
+    }) {
         androidChannel?.invokeMethod("backgroundUiRemoved", null)
     }
+    private data class LogExport(val file: File, val result: MethodChannel.Result)
+    private var logExport: LogExport? = null
+    private val logExportExecutor by lazy { Executors.newSingleThreadExecutor() }
     private var notificationPermissionPending = false
     private var pendingWifiLocation = false
     private val wifiProbeExecutor by lazy { Executors.newSingleThreadExecutor() }
@@ -145,12 +156,18 @@ open class EsurfingApplication : android.app.Application() {
                         openWifiPanel()
                         result.success(null)
                     }
-                    "setBackgroundDestroyMinutes" -> {
+                    "setBackgroundUiSettings" -> {
+                        activityHost.setHideInBackground(call.argument<Boolean>("hide") == true)
                         activityHost.setBackgroundDestroyMinutes(
                             call.argument<Number>("minutes")?.toLong() ?: 0L
                         )
                         result.success(null)
                     }
+                    "exportLogDocument" -> exportLogDocument(
+                        call.argument<String>("path"),
+                        call.argument<String>("name"),
+                        result,
+                    )
                     else -> result.notImplemented()
                 }
             }
@@ -194,6 +211,62 @@ open class EsurfingApplication : android.app.Application() {
 
     fun detachActivity(activity: Activity) {
         activityHost.detach(activity)
+    }
+
+    private fun exportLogDocument(path: String?, name: String?, result: MethodChannel.Result) {
+        val activity = activityHost.foregroundActivity()
+        if (activity == null || logExport != null || path == null || name == null) {
+            result.error("log_export", "No foreground UI or another export is in progress", null)
+            return
+        }
+        logExport = LogExport(File(path), result)
+        activityHost.setDocumentPickerActive(true)
+        try {
+            @Suppress("DEPRECATION")
+            activity.startActivityForResult(
+                Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TITLE, name),
+                LOG_EXPORT_REQUEST,
+            )
+        } catch (error: ActivityNotFoundException) {
+            logExport = null
+            activityHost.setDocumentPickerActive(false)
+            result.error("log_export", error.message, null)
+        } catch (error: SecurityException) {
+            logExport = null
+            activityHost.setDocumentPickerActive(false)
+            result.error("log_export", error.message, null)
+        }
+    }
+
+    fun onLogDocumentResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != LOG_EXPORT_REQUEST) return
+        val export = logExport ?: return
+        logExport = null
+        activityHost.setDocumentPickerActive(false)
+        if (resultCode == Activity.RESULT_CANCELED) {
+            export.result.success(false)
+            return
+        }
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            export.result.error("log_export", "Document picker did not return a writable URI", null)
+            return
+        }
+        logExportExecutor.execute {
+            try {
+                val output = contentResolver.openOutputStream(uri, "wt")
+                    ?: throw IOException("Document provider did not open the output")
+                output.use { stream -> export.file.inputStream().use { it.copyTo(stream) } }
+                export.result.success(true)
+            } catch (error: IOException) {
+                export.result.error("log_export", error.message, null)
+            } catch (error: SecurityException) {
+                export.result.error("log_export", error.message, null)
+            }
+        }
     }
 
     private fun requestNotificationPermission() {
@@ -339,5 +412,6 @@ open class EsurfingApplication : android.app.Application() {
         private const val WIFI_NETWORK_EVENTS = "esurfing/android/wifi_networks"
         private const val NOTIFICATION_REQUEST = 1001
         private const val WIFI_REQUEST = 1002
+        private const val LOG_EXPORT_REQUEST = 1003
     }
 }

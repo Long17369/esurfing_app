@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:esurfing_app/src/data/log_repository.dart';
 import 'package:esurfing_app/src/ffi/esf_models.dart';
 import 'package:esurfing_app/src/ffi/esf_types.dart';
 import 'package:esurfing_app/src/platform/android_shell.dart';
@@ -31,6 +32,7 @@ class _SessionCheck extends StatefulWidget {
 class _SessionCheckState extends State<_SessionCheck>
     with WidgetsBindingObserver {
   final _host = HostClient();
+  final _logs = LogRepository();
   final _identity = DateTime.now().microsecondsSinceEpoch.toString();
   final _counts = <String, int>{};
   final _history = <String>[];
@@ -43,6 +45,7 @@ class _SessionCheckState extends State<_SessionCheck>
   bool _disposed = false;
   int _destroyCalls = 0;
   String _version = '';
+  String _logCheck = '';
 
   @override
   void initState() {
@@ -67,6 +70,18 @@ class _SessionCheckState extends State<_SessionCheck>
           _phase = 'disposed';
         case 'status':
           break;
+        case 'hideOnly':
+          await AndroidShell.setBackgroundUiSettings(true, 0);
+        case 'destroyOnly':
+          await AndroidShell.setBackgroundUiSettings(false, 1);
+        case 'showRecents':
+          await AndroidShell.setBackgroundUiSettings(false, 0);
+        case 'readLogs':
+          await _checkLogs(export: false);
+          return;
+        case 'exportLogs':
+          await _checkLogs(export: true);
+          return;
         default:
           throw StateError('Unknown isolated command ${call.method}');
       }
@@ -77,7 +92,9 @@ class _SessionCheckState extends State<_SessionCheck>
 
   Future<void> _start() async {
     try {
-      await AndroidShell.setBackgroundDestroyMinutes(1);
+      await AndroidShell.setBackgroundUiSettings(false, 1);
+      await _logs.init();
+      _logs.add('isolated-log-$_identity');
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       _server = server;
       server.listen((request) async {
@@ -147,6 +164,8 @@ class _SessionCheckState extends State<_SessionCheck>
         'lifecycle': _history,
         'requests': _counts,
         'error': _error,
+        'logCheck': _logCheck,
+        'logPath': _logs.logFilePath,
       }),
     );
     if (mounted) setState(() {});
@@ -168,6 +187,38 @@ class _SessionCheckState extends State<_SessionCheck>
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Isolated Android session check')),
-    body: Text('$_phase\nhost=$_identity\nnative=$_running\n$_error'),
+    body: Column(
+      children: [
+        Text('$_phase\nhost=$_identity\nnative=$_running\n$_error\n$_logCheck'),
+        TextButton(
+          onPressed: () => _checkLogs(export: false),
+          child: const Text('Check log history'),
+        ),
+        TextButton(
+          onPressed: () => _checkLogs(export: true),
+          child: const Text('Export test logs'),
+        ),
+      ],
+    ),
   );
+
+  Future<void> _checkLogs({required bool export}) async {
+    try {
+      if (export) {
+        final saved = await _logs.withDocumentExport(
+          (file, _) => AndroidShell.exportLogDocument(
+            file.path,
+            'esurfing-session-check-$_identity.txt',
+          ),
+        );
+        _logCheck = saved ? 'saved' : 'cancelled';
+      } else {
+        final page = await _logs.readHistoryPage(0);
+        _logCheck = page.entries.map((entry) => entry.message).join(',');
+      }
+    } catch (error) {
+      _logCheck = 'error: $error';
+    }
+    await _report();
+  }
 }

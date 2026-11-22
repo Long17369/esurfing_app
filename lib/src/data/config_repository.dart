@@ -123,6 +123,7 @@ class UiConfig {
     this.notifications = true,
     this.logLevel = 'info',
     this.hideInBackground = false,
+    this.autoDestroyBackgroundUi = false,
     this.backgroundDestroyMinutes = 30,
     this.efficiencyMode = true,
   });
@@ -136,8 +137,10 @@ class UiConfig {
   /// 日志页的显示级别下限（debug / info / warn / error），默认 info。
   final String logLevel;
 
-  /// Android：置于后台后销毁界面（从最近任务移除），保活与前台服务继续。
+  /// Android：切到后台时从最近任务隐藏。
   final bool hideInBackground;
+
+  final bool autoDestroyBackgroundUi;
 
   /// 后台停留多久后销毁界面（分钟），0 表示不销毁。
   final int backgroundDestroyMinutes;
@@ -153,6 +156,7 @@ class UiConfig {
     bool? notifications,
     String? logLevel,
     bool? hideInBackground,
+    bool? autoDestroyBackgroundUi,
     int? backgroundDestroyMinutes,
     bool? efficiencyMode,
   }) => UiConfig(
@@ -163,6 +167,8 @@ class UiConfig {
     notifications: notifications ?? this.notifications,
     logLevel: logLevel ?? this.logLevel,
     hideInBackground: hideInBackground ?? this.hideInBackground,
+    autoDestroyBackgroundUi:
+        autoDestroyBackgroundUi ?? this.autoDestroyBackgroundUi,
     backgroundDestroyMinutes:
         backgroundDestroyMinutes ?? this.backgroundDestroyMinutes,
     efficiencyMode: efficiencyMode ?? this.efficiencyMode,
@@ -176,6 +182,7 @@ class UiConfig {
     'notifications': notifications,
     'logLevel': logLevel,
     'hideInBackground': hideInBackground,
+    'autoDestroyBackgroundUi': autoDestroyBackgroundUi,
     'backgroundDestroyMinutes': backgroundDestroyMinutes,
     'efficiencyMode': efficiencyMode,
   };
@@ -188,6 +195,10 @@ class UiConfig {
     notifications: json['notifications'] as bool? ?? true,
     logLevel: json['logLevel'] as String? ?? 'info',
     hideInBackground: json['hideInBackground'] as bool? ?? false,
+    autoDestroyBackgroundUi:
+        json['autoDestroyBackgroundUi'] as bool? ??
+        (json['hideInBackground'] == true &&
+            ((json['backgroundDestroyMinutes'] as num?)?.toInt() ?? 30) > 0),
     backgroundDestroyMinutes:
         (json['backgroundDestroyMinutes'] as num?)?.toInt() ?? 30,
     efficiencyMode: json['efficiencyMode'] as bool? ?? true,

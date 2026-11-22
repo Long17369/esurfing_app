@@ -1,9 +1,59 @@
+import 'dart:io';
+
 import 'package:esurfing_app/src/data/config_repository.dart';
 import 'package:esurfing_app/src/data/log_repository.dart';
 import 'package:esurfing_app/src/state/app_controller.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('旧私有日志和新版外部日志一起保留、查看并导出', () async {
+    final root = await Directory.systemTemp.createTemp('esurfing-log-test-');
+    const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(pathProvider, (_) async => root.path);
+    addTearDown(() async {
+      messenger.setMockMethodCallHandler(pathProvider, null);
+      await root.delete(recursive: true);
+    });
+    final internal = await Directory('${root.path}/logs').create();
+    final external = await Directory('${root.path}/external').create();
+    final old = File('${internal.path}/app.log.1');
+    const previous = '2026-01-01T00:00:00 [DEBUG] old entry\ncontinuation\n';
+    await old.writeAsString(previous);
+    await old.setLastModified(DateTime(2026));
+    final logs = LogRepository(androidLogStorage: () async => external);
+    await logs.init();
+    logs.add('new entry');
+    final contents = await logs.collectAll();
+    expect(contents, startsWith(previous));
+    expect(contents, contains('[INFO] new entry'));
+    expect(logs.logFilePath, '${external.path}/logs/app.log');
+
+    final reopened = LogRepository(androidLogStorage: () async => external);
+    await reopened.init();
+    expect(
+      (await reopened.readHistoryPage(0)).entries.single.message,
+      'new entry',
+    );
+    expect(
+      (await reopened.readHistoryPage(1)).entries.single.message,
+      'old entry\ncontinuation',
+    );
+    String? stagedPath;
+    final canceled = await reopened.withDocumentExport((file, name) async {
+      stagedPath = file.path;
+      expect(name, endsWith('.txt'));
+      expect(await file.readAsString(), contents);
+      return false;
+    });
+    expect(canceled, isFalse);
+    expect(await File(stagedPath!).exists(), isFalse);
+  });
+
   group('日志级别过滤', () {
     test('默认只看 INFO 及以上', () {
       final logs = LogRepository();
@@ -51,6 +101,7 @@ void main() {
     test('后台销毁与效率模式开关默认值、往返与旧配置回落', () {
       const defaults = UiConfig();
       expect(defaults.hideInBackground, isFalse);
+      expect(defaults.autoDestroyBackgroundUi, isFalse);
       expect(defaults.backgroundDestroyMinutes, 30);
       expect(defaults.efficiencyMode, isTrue);
 
@@ -63,14 +114,35 @@ void main() {
           .toJson();
       final restored = UiConfig.fromJson(json);
       expect(restored.hideInBackground, isTrue);
+      expect(restored.autoDestroyBackgroundUi, isFalse);
       expect(restored.backgroundDestroyMinutes, 5);
       expect(restored.efficiencyMode, isFalse);
 
       // 老配置文件缺这三个字段时使用默认值。
       final legacy = UiConfig.fromJson(const {'closeToTray': false});
       expect(legacy.hideInBackground, isFalse);
+      expect(legacy.autoDestroyBackgroundUi, isFalse);
       expect(legacy.backgroundDestroyMinutes, 30);
       expect(legacy.efficiencyMode, isTrue);
+
+      expect(
+        UiConfig.fromJson(const {
+          'hideInBackground': true,
+          'backgroundDestroyMinutes': 5,
+        }).autoDestroyBackgroundUi,
+        isTrue,
+      );
+      expect(
+        UiConfig.fromJson(const {
+          'hideInBackground': true,
+          'backgroundDestroyMinutes': 0,
+        }).autoDestroyBackgroundUi,
+        isFalse,
+      );
+      final destroyOnly = defaults.copyWith(autoDestroyBackgroundUi: true);
+      final roundTrip = UiConfig.fromJson(destroyOnly.toJson());
+      expect(roundTrip.hideInBackground, isFalse);
+      expect(roundTrip.autoDestroyBackgroundUi, isTrue);
     });
   });
 
