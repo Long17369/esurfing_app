@@ -29,7 +29,7 @@ Developer ID 签名或 Apple 公证，下载后可能被 Gatekeeper 阻止直接
 - Android：隐藏后台——置于后台达到设定时长后销毁界面并从最近任务里移除，
   前台服务与保活继续，点通知重新打开（`ui.hideInBackground` / `ui.backgroundDestroyMinutes`）
 - 日志页：显示级别可选（DEBUG / INFO / WARN / ERROR，默认 INFO 且持久化在
-  `ui.logLevel`），可复制当前级别，也可一键导出完整历史日志（含轮转文件）
+  `ui.logLevel`），可复制当前级别，也可将整个日志目录导出为 ZIP
 - Wi-Fi 联动（**实验性，仅 Android**）：每个账号可绑定一个目标 Wi-Fi，
   发现连上该 Wi-Fi 就自动登录；点「登录」时若还没连上，会唤起系统 Wi-Fi 面板，
   连上后自动继续登录
@@ -352,15 +352,13 @@ Android 平台层还提供 `WifiShell.networkSnapshot()` 和 `WifiShell.networkE
 
 ## 日志
 
-- 文件：应用支持目录下的 `logs/app.log`，超过 2 MB 轮转，保留 `app.log.1`–`app.log.5`。
-- 内存里保留最近 2000 条，供日志页实时查看。
+- 日志按日期和大小分卷，不限制卷数。默认永久保留，磁盘占用可能随使用增长。「日志管理 → 自动清理设置」可指定当前版本的归档保留天数，`0` 表示不自动删除。
+- 实时页显示本次运行最近 2000 条；点历史图标可按页查看当前版本的磁盘记录。
 - 日志页默认只显示 **INFO** 及以上级别；切换级别会写入配置（`ui.logLevel`），
   重启后保持。
 - 级别只影响**展示**：文件和导出始终包含全部级别（含 DEBUG），方便排障。
-- 「导出」把 `app.log.5 → app.log` 全部合并写成一个文件：
-  - Windows：`<下载目录>/esurfing/esurfing-log-<时间>.log`
-  - Android：`Android/data/<包名>/files/logs/esurfing-log-<时间>.log`
-  - 找不到上述目录时回落到应用支持目录的 `exports/`；导出后弹窗显示完整路径，可复制。
+- 日志目录中的 `log-version` 记录写入方的完整版本。更新后，旧日志原样移入 `old.<旧版本号>/`，无法辨认版本的归入 `old.unknown/`。自动清理不会触碰这些目录；如需删除，请在「手动清理旧版本日志」中选择并确认。
+- Windows 和 macOS 可在「日志管理 → 打开日志目录」中浏览文件；Android 可从系统文件选择器的日志入口只读访问。「导出」生成整个日志目录的 ZIP，包含所有旧版本和版本文件；Android 可自行选择保存位置。旧版日志可能含敏感信息，不要直接公开分享压缩包。
 
 ## 侧载说明
 

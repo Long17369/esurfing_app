@@ -21,6 +21,16 @@
         android:label="校园网助手"
         android:name=".EsurfingApplication"
         android:icon="@mipmap/ic_launcher">
+        <provider
+            android:name=".LogDocumentsProvider"
+            android:authorities="${applicationId}.logs"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER"/>
+            </intent-filter>
+        </provider>
         <activity
             android:name=".MainActivity"
             android:exported="true"

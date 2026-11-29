@@ -1,6 +1,7 @@
 package com.esurfing.esurfing_app
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -40,12 +41,19 @@ class MainActivity : FlutterActivity() {
         super.onPause()
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!(application as EsurfingApplication).logExport.onResult(requestCode, resultCode, data)) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         (application as EsurfingApplication).stopActivityHost(this)
     }
 
     override fun onDestroy() {
+        if (isFinishing) (application as EsurfingApplication).logExport.cancelPicker(this)
         (application as EsurfingApplication).detachActivity(this)
         super.onDestroy()
     }

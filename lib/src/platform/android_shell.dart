@@ -35,6 +35,15 @@ class AndroidShell {
     await _invoke('setBackgroundDestroyMinutes', {'minutes': minutes});
   }
 
+  static Future<bool> exportLogDocument(String path, String name) async {
+    final saved = await _channel.invokeMethod<bool>('exportLogDocument', {
+      'path': path,
+      'name': name,
+    });
+    if (saved == null) throw StateError('未收到日志导出结果');
+    return saved;
+  }
+
   static Stream<void> _backgroundUiRemovedStream() {
     final events = StreamController<void>.broadcast();
     _channel.setMethodCallHandler((call) async {

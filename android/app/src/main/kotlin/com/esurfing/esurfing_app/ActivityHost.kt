@@ -15,6 +15,7 @@ internal class ActivityHost(private val onUiRemoved: () -> Unit = {}) {
     private var stoppedAt: Long? = null
     private var delayMillis = 0L
     private var pendingRemoval: Runnable? = null
+    private var documentPickerActive = false
 
     fun attach(activity: Activity) {
         clearStoppedInterval()
@@ -62,6 +63,13 @@ internal class ActivityHost(private val onUiRemoved: () -> Unit = {}) {
         scheduleRemoval()
     }
 
+    fun setDocumentPickerActive(active: Boolean) {
+        if (documentPickerActive == active) return
+        documentPickerActive = active
+        if (!active && stoppedAt != null) stoppedAt = SystemClock.uptimeMillis()
+        scheduleRemoval()
+    }
+
     private fun clearStoppedInterval() {
         stoppedAt = null
         cancelRemoval()
@@ -76,7 +84,7 @@ internal class ActivityHost(private val onUiRemoved: () -> Unit = {}) {
         cancelRemoval()
         val stopped = stoppedAt ?: return
         val owner = activityRef ?: return
-        if (delayMillis == 0L) return
+        if (delayMillis == 0L || documentPickerActive) return
 
         val removal = object : Runnable {
             override fun run() {

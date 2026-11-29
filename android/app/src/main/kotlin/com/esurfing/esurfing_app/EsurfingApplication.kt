@@ -33,6 +33,7 @@ open class EsurfingApplication : android.app.Application() {
     private val activityHost = ActivityHost {
         androidChannel?.invokeMethod("backgroundUiRemoved", null)
     }
+    internal val logExport by lazy { LogExport(this, activityHost) }
     private var notificationPermissionPending = false
     private var pendingWifiLocation = false
     private val wifiProbeExecutor by lazy { Executors.newSingleThreadExecutor() }
@@ -60,6 +61,9 @@ open class EsurfingApplication : android.app.Application() {
         channel
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "exportLogDocument" -> logExport.start(
+                        call.argument<String>("path"), call.argument<String>("name"), result
+                    )
                     "startSessionService" -> {
                         val requested = call.argument<Boolean>("wifiLocation") == true
                         val wifiLocation = requested && hasWifiPermission() &&
