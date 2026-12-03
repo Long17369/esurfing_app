@@ -118,12 +118,24 @@ class SettingsPage extends StatelessWidget {
                 const _BatteryTile(),
                 SwitchListTile(
                   title: const Text('隐藏后台'),
-                  subtitle: const Text('切到后台后把界面从最近任务里移除，保活与通知继续'),
+                  subtitle: const Text('切到后台时隐藏最近任务卡片，返回界面后恢复'),
                   value: ui.hideInBackground,
                   onChanged: (value) =>
                       controller.updateUi(ui.copyWith(hideInBackground: value)),
                 ),
-                if (ui.hideInBackground)
+                SwitchListTile(
+                  title: const Text('自动销毁后台界面'),
+                  subtitle: const Text('只关闭界面，不停止保活，可从通知或图标重开'),
+                  value: ui.autoDestroyBackgroundUi,
+                  onChanged: (value) => controller.updateUi(
+                    ui.copyWith(
+                      autoDestroyBackgroundUi: value,
+                      backgroundDestroyMinutes:
+                          value && ui.backgroundDestroyMinutes <= 0 ? 30 : null,
+                    ),
+                  ),
+                ),
+                if (ui.autoDestroyBackgroundUi)
                   ListTile(
                     title: const Text('后台多久后销毁界面'),
                     subtitle: const Text('到时间后界面被销毁，点通知可重新打开'),

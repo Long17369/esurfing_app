@@ -51,6 +51,7 @@ void main() {
     test('后台销毁与效率模式开关默认值、往返与旧配置回落', () {
       const defaults = UiConfig();
       expect(defaults.hideInBackground, isFalse);
+      expect(defaults.autoDestroyBackgroundUi, isFalse);
       expect(defaults.backgroundDestroyMinutes, 30);
       expect(defaults.efficiencyMode, isTrue);
 
@@ -63,14 +64,35 @@ void main() {
           .toJson();
       final restored = UiConfig.fromJson(json);
       expect(restored.hideInBackground, isTrue);
+      expect(restored.autoDestroyBackgroundUi, isFalse);
       expect(restored.backgroundDestroyMinutes, 5);
       expect(restored.efficiencyMode, isFalse);
 
       // 老配置文件缺这三个字段时使用默认值。
       final legacy = UiConfig.fromJson(const {'closeToTray': false});
       expect(legacy.hideInBackground, isFalse);
+      expect(legacy.autoDestroyBackgroundUi, isFalse);
       expect(legacy.backgroundDestroyMinutes, 30);
       expect(legacy.efficiencyMode, isTrue);
+
+      expect(
+        UiConfig.fromJson(const {
+          'hideInBackground': true,
+          'backgroundDestroyMinutes': 5,
+        }).autoDestroyBackgroundUi,
+        isTrue,
+      );
+      expect(
+        UiConfig.fromJson(const {
+          'hideInBackground': true,
+          'backgroundDestroyMinutes': 0,
+        }).autoDestroyBackgroundUi,
+        isFalse,
+      );
+      final destroyOnly = defaults.copyWith(autoDestroyBackgroundUi: true);
+      final roundTrip = UiConfig.fromJson(destroyOnly.toJson());
+      expect(roundTrip.hideInBackground, isFalse);
+      expect(roundTrip.autoDestroyBackgroundUi, isTrue);
     });
   });
 

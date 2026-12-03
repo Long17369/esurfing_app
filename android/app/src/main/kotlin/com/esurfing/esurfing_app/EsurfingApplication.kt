@@ -2,6 +2,7 @@ package com.esurfing.esurfing_app
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -30,7 +31,12 @@ open class EsurfingApplication : android.app.Application() {
         private set
 
     private var androidChannel: MethodChannel? = null
-    private val activityHost = ActivityHost {
+    @Suppress("DEPRECATION")
+    private val activityHost = ActivityHost(setExcluded = { activity, excluded ->
+        getSystemService(ActivityManager::class.java).appTasks
+            .firstOrNull { it.taskInfo.persistentId == activity.taskId }
+            ?.setExcludeFromRecents(excluded)
+    }) {
         androidChannel?.invokeMethod("backgroundUiRemoved", null)
     }
     internal val logExport by lazy { LogExport(this, activityHost) }
@@ -149,7 +155,8 @@ open class EsurfingApplication : android.app.Application() {
                         openWifiPanel()
                         result.success(null)
                     }
-                    "setBackgroundDestroyMinutes" -> {
+                    "setBackgroundUiSettings" -> {
+                        activityHost.setHideInBackground(call.argument<Boolean>("hide") == true)
                         activityHost.setBackgroundDestroyMinutes(
                             call.argument<Number>("minutes")?.toLong() ?: 0L
                         )

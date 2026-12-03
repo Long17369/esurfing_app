@@ -24,8 +24,47 @@ class ActivityHostTest {
     }
 
     @Test
-    fun pauseBlocksPermissionsButOnlyStopStartsTheTimer() {
+    fun hidingChangesRecentsImmediatelyWithoutStartingTheDestroyTimer() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val states = mutableListOf<Boolean>()
+        val host = ActivityHost(setExcluded = { owner, hidden ->
+            assertSame(activity, owner)
+            states += hidden
+        })
+        host.setHideInBackground(true)
+        host.attach(activity)
+        host.start(activity)
+        host.resume(activity)
+        host.stop(activity)
+        assertEquals(listOf(false, true), states)
+        advance(120)
+        assertFalse(activity.isFinishing)
+
+        host.start(activity)
+        assertEquals(listOf(false, true, false), states)
+    }
+
+    @Test
+    fun pendingDocumentPickerKeepsActivityAliveEvenAfterTheDeadline() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val host = ActivityHost()
+        host.setBackgroundDestroyMinutes(1)
+        host.attach(activity)
+        host.setDocumentPickerActive(true)
+        host.stop(activity)
+        advance(120)
+        assertFalse(activity.isFinishing)
+
+        host.start(activity)
+        host.setDocumentPickerActive(false)
+        host.resume(activity)
+        advance(120)
+        assertFalse(activity.isFinishing)
+    }
+
+    @Test
+    fun pauseBlocksPermissionsButOnlyStopStartsTheTimer() {
+        val activity = Robolectric.buildActivity(TaskTrackingActivity::class.java).setup().get()
         var removals = 0
         val host = ActivityHost { removals++ }
         host.setBackgroundDestroyMinutes(1)
@@ -44,6 +83,7 @@ class ActivityHostTest {
         assertFalse(activity.isFinishing)
         advance(1)
         assertTrue(activity.isFinishing)
+        assertFalse(activity.taskRemovalRequested)
         advance(60)
         assertEquals(1, removals)
     }
@@ -174,5 +214,15 @@ class ActivityHostTest {
         var reconfiguring = false
 
         override fun isChangingConfigurations(): Boolean = reconfiguring
+    }
+
+    class TaskTrackingActivity : Activity() {
+        var taskRemovalRequested = false
+            private set
+
+        override fun finishAndRemoveTask() {
+            taskRemovalRequested = true
+            super.finishAndRemoveTask()
+        }
     }
 }

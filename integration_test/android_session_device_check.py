@@ -146,7 +146,6 @@ try:
     same_session(removed, background)
     assert background["destroyCalls"] == background["activitiesDestroyed"] == 1
     assert background["activitiesCreated"] == 1
-    assert background["recentTaskIds"] == []
     assert "isForeground=true" in adb("shell", "dumpsys", "activity", "services", PACKAGE)
 
     tap_notification()

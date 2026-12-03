@@ -8,14 +8,18 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 
 /** Main-thread owner of the current Activity and its background deadline. */
-internal class ActivityHost(private val onUiRemoved: () -> Unit = {}) {
+internal class ActivityHost(
+    private val setExcluded: (Activity, Boolean) -> Unit = { _, _ -> },
+    private val onUiRemoved: () -> Unit = {},
+) {
     private val handler = Handler(Looper.getMainLooper())
     private var activityRef: WeakReference<Activity>? = null
     private var resumed = false
     private var stoppedAt: Long? = null
     private var delayMillis = 0L
     private var pendingRemoval: Runnable? = null
-    private var documentPickerActive = false
+    private var hideInBackground = false
+    private var presentingDocumentPicker = false
 
     fun attach(activity: Activity) {
         clearStoppedInterval()
@@ -24,7 +28,9 @@ internal class ActivityHost(private val onUiRemoved: () -> Unit = {}) {
     }
 
     fun start(activity: Activity) {
-        if (activityRef?.get() === activity) clearStoppedInterval()
+        if (activityRef?.get() !== activity) return
+        clearStoppedInterval()
+        if (hideInBackground) setExcluded(activity, false)
     }
 
     fun resume(activity: Activity) {
@@ -42,6 +48,7 @@ internal class ActivityHost(private val onUiRemoved: () -> Unit = {}) {
         resumed = false
         if (!canRemove(activity) || stoppedAt != null) return
         stoppedAt = SystemClock.uptimeMillis()
+        if (hideInBackground) setExcluded(activity, true)
         scheduleRemoval()
     }
 
@@ -56,17 +63,23 @@ internal class ActivityHost(private val onUiRemoved: () -> Unit = {}) {
     fun foregroundActivity(): Activity? =
         activityRef?.get()?.takeIf { resumed && !it.isFinishing && !it.isDestroyed }
 
+    fun setHideInBackground(hide: Boolean) {
+        if (hideInBackground == hide) return
+        hideInBackground = hide
+        activityRef?.get()?.let { setExcluded(it, hide && stoppedAt != null) }
+    }
+
+    fun setDocumentPickerActive(active: Boolean) {
+        if (presentingDocumentPicker == active) return
+        presentingDocumentPicker = active
+        if (!active && stoppedAt != null) stoppedAt = SystemClock.uptimeMillis()
+        scheduleRemoval()
+    }
+
     fun setBackgroundDestroyMinutes(minutes: Long) {
         val delay = TimeUnit.MINUTES.toMillis(minutes.coerceAtLeast(0))
         if (delay == delayMillis) return
         delayMillis = delay
-        scheduleRemoval()
-    }
-
-    fun setDocumentPickerActive(active: Boolean) {
-        if (documentPickerActive == active) return
-        documentPickerActive = active
-        if (!active && stoppedAt != null) stoppedAt = SystemClock.uptimeMillis()
         scheduleRemoval()
     }
 
@@ -84,7 +97,7 @@ internal class ActivityHost(private val onUiRemoved: () -> Unit = {}) {
         cancelRemoval()
         val stopped = stoppedAt ?: return
         val owner = activityRef ?: return
-        if (delayMillis == 0L || documentPickerActive) return
+        if (delayMillis == 0L || presentingDocumentPicker) return
 
         val removal = object : Runnable {
             override fun run() {
@@ -96,7 +109,7 @@ internal class ActivityHost(private val onUiRemoved: () -> Unit = {}) {
                 ) return
 
                 stoppedAt = null
-                activity.finishAndRemoveTask()
+                activity.finish()
                 onUiRemoved()
             }
         }

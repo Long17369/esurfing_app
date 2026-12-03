@@ -20,6 +20,7 @@ class FakeHost extends HostClient {
   FakeHost({this.compatibilityError});
   final String? compatibilityError;
   int connects = 0;
+  Map<String, Object?> lastConnect = {};
   int keepStarts = 0;
   bool reportOnline = false;
   Map<String, Object?> connectResult = {};
@@ -47,6 +48,7 @@ class FakeHost extends HostClient {
     }
     if (type == 'connect') {
       connects++;
+      lastConnect = payload;
       if (reportOnline) {
         sessionStates.add(const SessionSnapshot(phase: SessionPhase.online));
       }
@@ -123,6 +125,131 @@ void main() {
 
   tearDown(() async {
     await directory.delete(recursive: true);
+  });
+
+  group('Android 手动登录的 Wi-Fi 路由', () {
+    const connected = WifiStatus(
+      supported: true,
+      enabled: true,
+      ssid: 'Campus',
+      permissionGranted: true,
+    );
+    WifiNetworkSnapshot route(int handle, {bool ready = true}) =>
+        WifiNetworkSnapshot(
+          supported: true,
+          permissionGranted: true,
+          networks: [
+            WifiNetwork(
+              handle: handle,
+              ssid: 'Campus',
+              interfaceName: 'wlan0',
+              ipv4Addresses: const [
+                WifiLinkAddress(address: '10.0.0.5', prefixLength: 24),
+              ],
+              ready: ready,
+            ),
+          ],
+        );
+    late FakeHost host;
+    late StreamController<WifiNetworkSnapshot> updates;
+    late Future<WifiNetworkSnapshot> Function() readSnapshot;
+    late AppController controller;
+
+    setUp(() async {
+      await repository.save(
+        const AppConfig(
+          clientId: 'test-client',
+          activeAccountId: 'a',
+          accounts: [
+            AccountProfile(
+              id: 'a',
+              account: 'offline-only',
+              wifiSsid: 'Campus',
+              keepEnabled: false,
+            ),
+            AccountProfile(
+              id: 'b',
+              account: 'other-offline',
+              wifiSsid: 'Campus',
+            ),
+          ],
+        ),
+      );
+      host = FakeHost()
+        ..connectResult = {'ok': true}
+        ..reportOnline = true;
+      updates = StreamController<WifiNetworkSnapshot>(sync: true);
+      controller = AppController(
+        configRepository: repository,
+        credentials: FakeCredentials(),
+        logs: MemoryLogs(),
+        host: host,
+        wifiEvents: updates.stream,
+        readWifiNetworks: () => readSnapshot(),
+        readWifiStatus: () async => connected,
+      );
+      await controller.initialize();
+    });
+
+    tearDown(() async {
+      await controller.shutdown();
+      controller.dispose();
+      await updates.close();
+    });
+
+    test('点击时从快照拿到就绪路由，不等待首个 Dart 事件', () async {
+      readSnapshot = () async => route(17);
+      await controller.loginWithWifi();
+      expect(host.connects, 1);
+      expect(SessionParams.fromMap(host.lastConnect).wifiRoute?.handle, 17);
+      expect(controller.waitingForWifi, isFalse);
+    });
+
+    test('较旧的无路由快照不能覆盖已就绪的事件，重复点击只认证一次', () async {
+      final requested = Completer<void>();
+      final stale = Completer<WifiNetworkSnapshot>();
+      readSnapshot = () {
+        requested.complete();
+        return stale.future;
+      };
+      final login = controller.loginWithWifi();
+      await requested.future;
+      await controller.loginWithWifi();
+      updates.add(route(18));
+      stale.complete(route(18, ready: false));
+      await login;
+      expect(host.connects, 1);
+      expect(SessionParams.fromMap(host.lastConnect).wifiRoute?.handle, 18);
+      expect(controller.waitingForWifi, isFalse);
+    });
+
+    test('已连接但仍不能绑定时不认证，路由就绪后只认证一次', () async {
+      readSnapshot = () async => route(19, ready: false);
+      await controller.loginWithWifi();
+      expect(host.connects, 0);
+      expect(controller.wifiWaitingMessage, contains('已连接'));
+      updates.add(route(19));
+      updates.add(route(19));
+      await Future<void>.delayed(Duration.zero);
+      expect(host.connects, 1);
+    });
+
+    test('取消或切换到同 SSID 的另一账号不会继续旧的手动登录', () async {
+      readSnapshot = () async => route(20, ready: false);
+      await controller.loginWithWifi();
+      controller.cancelWaitingForWifi();
+      updates.add(route(20));
+      await Future<void>.delayed(Duration.zero);
+      expect(host.connects, 0);
+      readSnapshot = () async => route(21, ready: false);
+      await controller.loginWithWifi();
+      expect(controller.waitingForWifi, isTrue);
+      await controller.setActiveAccount('b');
+      updates.add(route(21));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.waitingForWifi, isFalse);
+      expect(host.connects, 0);
+    });
   });
 
   test('退出只暂停原 Wi-Fi 链路，注销完成后新链路自动登录一次', () async {

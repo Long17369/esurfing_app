@@ -37,13 +37,15 @@ class SessionCheckApplication : EsurfingApplication() {
             when (call.method) {
                 "evidence" -> {
                     val tasks = getSystemService(ActivityManager::class.java).appTasks
-                        .map { it.taskInfo.persistentId }
+                        .map { it.taskInfo }
                     val text = JSONObject(call.arguments.toString())
                         .put("engine", System.identityHashCode(flutterEngine))
                         .put("pid", Process.myPid())
                         .put("activitiesCreated", created)
                         .put("activitiesDestroyed", destroyed)
-                        .put("recentTaskIds", JSONArray(tasks))
+                        .put("recentTaskIds", JSONArray(tasks.filter {
+                            it.baseIntent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS == 0
+                        }.map { it.persistentId }))
                         .toString()
                     File(filesDir, "session-check.json").writeText(text)
                     Log.i("SessionCheck", "engine=${System.identityHashCode(flutterEngine)} $text")

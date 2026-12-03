@@ -30,9 +30,12 @@ class AndroidShell {
   }
 
   /// 由原生 Activity 生命周期计时；非正数表示不销毁。
-  static Future<void> setBackgroundDestroyMinutes(int minutes) async {
+  static Future<void> setBackgroundUiSettings(bool hide, int minutes) async {
     if (!supported) return;
-    await _invoke('setBackgroundDestroyMinutes', {'minutes': minutes});
+    await _invoke('setBackgroundUiSettings', {
+      'hide': hide,
+      'minutes': minutes,
+    });
   }
 
   static Future<bool> exportLogDocument(String path, String name) async {

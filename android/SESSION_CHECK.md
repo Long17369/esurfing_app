@@ -78,11 +78,16 @@ the receiver's background launch even if a real notification tap would work.
 Use the system notification shade for lifecycle acceptance. Reject and grant
 permissions using the system dialog or emulator package permission controls.
 
+`hideOnly` enables immediate Recents hiding without a destroy timer;
+`destroyOnly` enables the one-minute UI timer without hiding Recents.
+`readLogs` checks the isolated package's persisted synthetic logs, and
+`exportLogs` opens the system document picker while the test Activity is visible.
+
 Press Home and resume before one minute, once from the launcher and once from
 the real notification: `destroyCalls` and `activitiesCreated` must remain unchanged,
 and `recentTaskIds` must contain the same single task.
 Press Home for more than one minute: Activity destruction count must increase,
-`recentTaskIds` must be empty, but engine/PID/host identity must remain stable
+but engine/PID/host identity must remain stable
 and `/.../keep.cgi` request count must continue increasing with
 `nativeKeepRunning=true`. Tap the isolated session notification:
 a new Activity must attach to those same identities and the keep count must
