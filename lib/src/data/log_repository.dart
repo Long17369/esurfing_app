@@ -21,14 +21,29 @@ extension LogLevelX on LogLevel {
   }
 }
 
+/// 把核心 `esf_log_level`（Trace=0..Error=4）映射到 App 日志级别。
+LogLevel logLevelFromCore(int level, {LogLevel fallback = LogLevel.info}) {
+  return switch (level) {
+    0 || 1 => LogLevel.debug,
+    2 => LogLevel.info,
+    3 => LogLevel.warn,
+    4 => LogLevel.error,
+    _ => fallback,
+  };
+}
+
 class LogEntry {
-  LogEntry(this.time, this.level, this.message);
+  LogEntry(this.time, this.level, this.message, {this.source = ''});
 
   final DateTime time;
   final LogLevel level;
   final String message;
+  final String source;
 
-  String get formatted => '${time.toIso8601String()} [${level.label}] $message';
+  String get formatted {
+    final tag = source.isEmpty ? '' : ' [$source]';
+    return '${time.toIso8601String()} [${level.label}]$tag $message';
+  }
 }
 
 class _Segment {
@@ -210,8 +225,12 @@ class LogRepository extends ChangeNotifier {
     _size = 0;
   }
 
-  void add(String message, {LogLevel level = LogLevel.info}) {
-    final entry = LogEntry(_now(), level, message);
+  void add(
+    String message, {
+    LogLevel level = LogLevel.info,
+    String source = 'app',
+  }) {
+    final entry = LogEntry(_now(), level, message, source: source);
     _recent.add(entry);
     if (_recent.length > 2000) _recent.removeAt(0);
     _serial(() => _append(entry), failure: '日志写入失败');
@@ -228,9 +247,13 @@ class LogRepository extends ChangeNotifier {
       await _prune();
       active = _active!;
     }
-    final bytes = utf8.encode(
-      '${jsonEncode([entry.time.toIso8601String(), entry.level.name, entry.message])}\n',
-    );
+    final fields = <String>[
+      entry.time.toIso8601String(),
+      entry.level.name,
+      entry.message,
+      if (entry.source.isNotEmpty) entry.source,
+    ];
+    final bytes = utf8.encode('${jsonEncode(fields)}\n');
     await requireType(
       active.file.path,
       FileSystemEntityType.file,
@@ -309,6 +332,7 @@ class LogRepository extends ChangeNotifier {
                 DateTime.parse(fields[0] as String),
                 LogLevelX.parse(fields[1] as String),
                 fields[2] as String,
+                source: fields.length > 3 ? fields[3] as String? ?? '' : '',
               ),
             );
           }

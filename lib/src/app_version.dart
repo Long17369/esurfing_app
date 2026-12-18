@@ -19,7 +19,7 @@ final class AppVersion implements Comparable<AppVersion> {
     major: 1,
     minor: 5,
     patch: 0,
-    build: 22,
+    build: 23,
   );
 
   String get name => '$major.$minor.$patch';
@@ -27,9 +27,7 @@ final class AppVersion implements Comparable<AppVersion> {
   String get full => '$name+$build';
   String get display => '$name ($build)';
 
-  static final RegExp _pattern = RegExp(
-    r'^(\d+)\.(\d+)\.(\d+)\+(\d+)$',
-  );
+  static final RegExp _pattern = RegExp(r'^(\d+)\.(\d+)\.(\d+)\+(\d+)$');
 
   static AppVersion? tryParse(String value) {
     final match = _pattern.firstMatch(value.trim());

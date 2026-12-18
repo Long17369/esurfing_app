@@ -296,6 +296,23 @@ class EsfBindings {
   EsfSetOwnedEventCbDart? _ownedEventCb;
   bool _ownedEventProbed = false;
 
+  /// `esf_set_log_callback` 是核心结构化日志接口；旧库没有时退回旧事件日志。
+  EsfSetLogCbDart? get setLogCallback {
+    if (_logCbProbed) return _logCb;
+    _logCbProbed = true;
+    try {
+      _logCb = _lib.lookupFunction<EsfSetLogCbNative, EsfSetLogCbDart>(
+        'esf_set_log_callback',
+      );
+    } on ArgumentError {
+      _logCb = null;
+    }
+    return _logCb;
+  }
+
+  EsfSetLogCbDart? _logCb;
+  bool _logCbProbed = false;
+
   late final EsfModeOfDart _esfModeOf = _lib
       .lookupFunction<EsfModeOfNative, EsfModeOfDart>('esf_mode_of');
   late final EsfSetModeDart _esfSetMode = _lib

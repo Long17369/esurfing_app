@@ -36,6 +36,25 @@ void main() {
       expect(LogLevelX.parse(null), LogLevel.info);
       expect(LogLevelX.parse('warn'), LogLevel.warn);
     });
+
+    test('核心级别映射与日志来源展示', () {
+      expect(logLevelFromCore(0), LogLevel.debug);
+      expect(logLevelFromCore(1), LogLevel.debug);
+      expect(logLevelFromCore(2), LogLevel.info);
+      expect(logLevelFromCore(3), LogLevel.warn);
+      expect(logLevelFromCore(4), LogLevel.error);
+      final entry = LogEntry(
+        DateTime(2026, 1, 1),
+        LogLevel.info,
+        '续期成功',
+        source: 'core/keep',
+      );
+      expect(entry.formatted, contains('[INFO] [core/keep] 续期成功'));
+      expect(
+        LogEntry(DateTime(2026, 1, 1), LogLevel.info, '旧').formatted,
+        contains('[INFO] 旧'),
+      );
+    });
   });
 
   group('配置持久化', () {

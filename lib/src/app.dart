@@ -73,7 +73,12 @@ class _AppShellState extends State<AppShell> {
     super.initState();
     if (!AndroidShell.supported) return;
     _backgroundUiRemoved = AndroidShell.backgroundUiRemoved.listen((_) {
-      widget.controller.logs.add('已达到后台界面销毁时间（不停止保活）');
+      final snapshot = widget.controller.snapshot;
+      widget.controller.logs.add(
+        '已达到后台界面销毁时间（不停止保活；状态=${snapshot.phase.name}；'
+        '保活运行=${snapshot.keepRunning}；账号=${AppController.maskAccount(widget.controller.activeAccount?.account ?? '')}）',
+        source: 'app/lifecycle',
+      );
     });
     widget.controller.addListener(_syncBackgroundUiSettings);
     _syncBackgroundUiSettings();

@@ -5,6 +5,7 @@ import 'package:esurfing_app/src/data/config_repository.dart';
 import 'package:esurfing_app/src/data/credential_store.dart';
 import 'package:esurfing_app/src/data/log_repository.dart';
 import 'package:esurfing_app/src/ffi/esf_models.dart';
+import 'package:esurfing_app/src/ffi/esf_types.dart';
 import 'package:esurfing_app/src/platform/wifi_shell.dart';
 import 'package:esurfing_app/src/state/app_controller.dart';
 import 'package:esurfing_app/src/state/host_client.dart';
@@ -17,8 +18,9 @@ class MemoryLogs extends LogRepository {
 }
 
 class FakeHost extends HostClient {
-  FakeHost({this.compatibilityError});
+  FakeHost({this.compatibilityError, this.structuredLogs = false});
   final String? compatibilityError;
+  final bool structuredLogs;
   int connects = 0;
   Map<String, Object?> lastConnect = {};
   int keepStarts = 0;
@@ -27,9 +29,17 @@ class FakeHost extends HostClient {
   Map<String, Object?> disconnectResult = {'ok': true};
   Future<Map<String, Object?>> Function()? onDisconnect;
   final sessionStates = StreamController<SessionSnapshot>.broadcast(sync: true);
+  final sessionLogs = StreamController<SessionLog>.broadcast(sync: true);
+  final sessionEvents = StreamController<SessionEvent>.broadcast(sync: true);
 
   @override
   Stream<SessionSnapshot> get states => sessionStates.stream;
+
+  @override
+  Stream<SessionLog> get logs => sessionLogs.stream;
+
+  @override
+  Stream<SessionEvent> get events => sessionEvents.stream;
 
   @override
   Future<void> start() async {}
@@ -41,8 +51,9 @@ class FakeHost extends HostClient {
   ]) async {
     if (type == 'version') {
       return {
-        'version': '1.1.0',
+        'version': '1.3.0+1',
         'wifiRecovery': true,
+        'structuredLogs': structuredLogs,
         'compatibilityError': compatibilityError,
       };
     }
@@ -68,6 +79,8 @@ class FakeHost extends HostClient {
   @override
   Future<void> dispose() async {
     await sessionStates.close();
+    await sessionLogs.close();
+    await sessionEvents.close();
     await super.dispose();
   }
 }
@@ -542,5 +555,197 @@ void main() {
     expect(controller.config.savedMac, '');
     expect(controller.lastError, '');
     controller.dispose();
+  });
+
+  group('日志分类与关键事件', () {
+    test('结构化 Core 日志映射级别和来源，启用后旧事件不重复记录', () async {
+      final host = FakeHost(structuredLogs: true);
+      final logs = MemoryLogs();
+      final controller = AppController(
+        configRepository: repository,
+        credentials: FakeCredentials(),
+        logs: logs,
+        host: host,
+      );
+      await controller.initialize();
+      host.sessionLogs.add(
+        const SessionLog(
+          level: EsfLogLevel.trace,
+          module: 'keep',
+          text: '续期细节',
+        ),
+      );
+      host.sessionLogs.add(
+        const SessionLog(
+          level: EsfLogLevel.warn,
+          module: 'keep',
+          text: '续期失败 Error-Code缺失',
+        ),
+      );
+      host.sessionEvents.add(const SessionEvent(EsfEventKind.log, 'duplicate'));
+      await Future<void>.delayed(Duration.zero);
+
+      final core = logs.recent.where((e) => e.source.startsWith('core/'));
+      expect(core.length, 2);
+      expect(core.firstWhere((e) => e.message == '续期细节').level, LogLevel.debug);
+      final warn = core.firstWhere((e) => e.message == '续期失败 Error-Code缺失');
+      expect(warn.level, LogLevel.warn);
+      expect(warn.source, 'core/keep');
+      expect(logs.visible.any((e) => e.message == '续期失败 Error-Code缺失'), true);
+      expect(logs.visible.any((e) => e.message == '续期细节'), false);
+      expect(logs.recent.any((e) => e.message.contains('duplicate')), false);
+      await controller.shutdown();
+      controller.dispose();
+    });
+
+    test('未启用结构化日志时旧事件 LOG/BANNER/BLOCK 按语义分级', () async {
+      final host = FakeHost();
+      final logs = MemoryLogs();
+      final controller = AppController(
+        configRepository: repository,
+        credentials: FakeCredentials(),
+        logs: logs,
+        host: host,
+      );
+      await controller.initialize();
+      host.sessionEvents.add(const SessionEvent(EsfEventKind.log, '普通日志'));
+      host.sessionEvents.add(const SessionEvent(EsfEventKind.banner, '标题'));
+      host.sessionEvents.add(const SessionEvent(EsfEventKind.block, '警示'));
+      host.sessionEvents.add(const SessionEvent(EsfEventKind.error, '失败'));
+      await Future<void>.delayed(Duration.zero);
+
+      LogEntry entry(String message) =>
+          logs.recent.firstWhere((e) => e.message.contains(message));
+      expect(entry('普通日志').level, LogLevel.info);
+      expect(entry('标题').level, LogLevel.info);
+      expect(entry('警示').level, LogLevel.warn);
+      expect(entry('失败').level, LogLevel.error);
+      expect(entry('普通日志').source, 'core/event');
+      await controller.shutdown();
+      controller.dispose();
+    });
+
+    test('状态仅在关键变化时记录，掉线/等待/错误级别与上下文正确', () async {
+      await repository.save(
+        const AppConfig(
+          clientId: 'test-client',
+          activeAccountId: 'a',
+          accounts: [AccountProfile(id: 'a', account: '13800001234')],
+        ),
+      );
+      final host = FakeHost();
+      final logs = MemoryLogs();
+      final controller = AppController(
+        configRepository: repository,
+        credentials: FakeCredentials(),
+        logs: logs,
+        host: host,
+      );
+      await controller.initialize();
+      const connecting = SessionSnapshot(
+        phase: SessionPhase.connecting,
+        message: '正在创建会话',
+      );
+      host.sessionStates.add(connecting);
+      host.sessionStates.add(connecting);
+      host.sessionStates.add(
+        const SessionSnapshot(phase: SessionPhase.online, message: '登录成功'),
+      );
+      host.sessionStates.add(
+        const SessionSnapshot(
+          phase: SessionPhase.keeping,
+          message: '保活中',
+          keepRunning: true,
+        ),
+      );
+      host.sessionStates.add(
+        const SessionSnapshot(
+          phase: SessionPhase.wifiWaiting,
+          message: '等待目标 Wi-Fi 恢复',
+        ),
+      );
+      host.sessionStates.add(
+        const SessionSnapshot(phase: SessionPhase.idle, message: '已断开'),
+      );
+      host.sessionStates.add(
+        const SessionSnapshot(
+          phase: SessionPhase.error,
+          message: '登录失败',
+          errorCode: '14',
+          errorText: '无有效会话',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final states = logs.recent
+          .where((e) => e.source == 'app/state')
+          .toList()
+          .reversed
+          .toList();
+      expect(states.length, 6);
+      expect(states[0].level, LogLevel.info);
+      expect(states[1].level, LogLevel.info);
+      expect(states[2].level, LogLevel.info);
+      expect(states[3].level, LogLevel.warn);
+      expect(states[4].level, LogLevel.warn);
+      expect(states[5].level, LogLevel.error);
+      expect(states.first.message, contains('idle→connecting'));
+      expect(states.first.message, contains('账号=138****1234'));
+      expect(states.any((e) => e.message.contains('13800001234')), false);
+      expect(states.last.message, contains('错误码=14'));
+      await controller.shutdown();
+      controller.dispose();
+    });
+
+    test('登录阶段、保活参数脱敏、审计与关闭日志齐全且不含敏感信息', () async {
+      await repository.save(
+        const AppConfig(
+          clientId: 'test-client',
+          activeAccountId: 'a',
+          accounts: [
+            AccountProfile(
+              id: 'a',
+              account: '13800001234',
+              keepEnabled: true,
+              wifiSsid: 'Campus',
+            ),
+          ],
+        ),
+      );
+      final host = FakeHost()..connectResult = {'ok': true};
+      final logs = MemoryLogs();
+      final controller = AppController(
+        configRepository: repository,
+        credentials: FakeCredentials()
+          ..onRead = () async => 'super-secret-pass',
+        logs: logs,
+        host: host,
+      );
+      await controller.initialize();
+      await controller.login();
+      await controller.stopKeep();
+      await controller.setLogLevel(LogLevel.debug);
+      await controller.shutdown();
+      controller.dispose();
+
+      final messages = logs.recent.map((e) => e.message).join('\n');
+      expect(messages, contains('登录阶段：准备'));
+      expect(messages, contains('取票与认证请求'));
+      expect(messages, contains('登录成功'));
+      expect(messages, contains('启动保活'));
+      expect(messages, contains('间隔=默认（10 秒）'));
+      expect(messages, contains('续期=43200秒'));
+      expect(messages, contains('reauth=默认3次'));
+      expect(messages, contains('SSID=C***s'));
+      expect(messages, contains('保活已启动'));
+      expect(messages, contains('停止保活'));
+      expect(messages, contains('保活已停止'));
+      expect(messages, contains('切换日志显示级别：INFO → DEBUG'));
+      expect(messages, contains('应用关闭：停止会话宿主'));
+      expect(messages, contains('应用关闭：会话宿主已停止'));
+      expect(messages, isNot(contains('super-secret-pass')));
+      expect(messages, isNot(contains('13800001234')));
+      expect(messages, isNot(contains('Campus')));
+    });
   });
 }

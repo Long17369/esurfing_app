@@ -24,6 +24,7 @@ class SessionHost {
   EsfBindings? _bindings;
   Pointer<EsfClient>? _client;
   NativeCallable<EsfOwnedEventCbNative>? _ownedEventCallable;
+  NativeCallable<EsfLogCbNative>? _logCallable;
   Completer<void>? _eventsDrained;
   bool _online = false;
   bool _keepRequested = false;
@@ -81,6 +82,7 @@ class SessionHost {
           'version': _b.version,
           'compatibilityError': _b.sessionCompatibilityError,
           'wifiRecovery': _b.supportsWifiRecovery,
+          'structuredLogs': _b.setLogCallback != null,
         };
       case 'connect':
         return _connect(SessionParams.fromMap(payload));
@@ -353,6 +355,11 @@ class SessionHost {
     _ownedEventCallable ??= NativeCallable<EsfOwnedEventCbNative>.listener(
       _onOwnedNativeEvent,
     );
+    final setLog = _b.setLogCallback;
+    if (setLog != null) {
+      _logCallable ??= _createLogCallable(_ui);
+      setLog(client, _logCallable!.nativeFunction, nullptr);
+    }
 
     final callbacks = calloc<EsfCallbacks>();
     try {
@@ -366,6 +373,31 @@ class SessionHost {
     }
 
     setOwned(client, _ownedEventCallable!.nativeFunction, nullptr);
+  }
+
+  /// 结构化日志的字符串仅在回调期间有效，必须同步复制后再发送；
+  /// isolateGroupBound 可在任意线程同步调用，回调只捕获 SendPort，避免捕获
+  /// SessionHost 实例（isolate group 要求回调闭包值可平凡共享）。
+  static NativeCallable<EsfLogCbNative> _createLogCallable(SendPort ui) {
+    final port = ui;
+    void onLog(Pointer<Void> user, Pointer<EsfLogRecord> record) {
+      if (record == nullptr) return;
+      final value = record.ref;
+      if (value.structSize != sizeOf<EsfLogRecord>() ||
+          value.abiVersion != EsfAbi.abiVersion) {
+        return;
+      }
+      port.send({
+        'type': 'log',
+        'level': value.level,
+        'module': decodeNativeUtf8(value.module),
+        'text': decodeNativeUtf8(value.text),
+        'timestamp': decodeNativeUtf8(value.timestamp),
+        'event': value.event,
+      });
+    }
+
+    return NativeCallable<EsfLogCbNative>.isolateGroupBound(onLog);
   }
 
   void _onOwnedNativeEvent(Pointer<Void> user, int kind, Pointer<Utf8> text) {
@@ -396,6 +428,8 @@ class SessionHost {
     callable.close();
     _ownedEventCallable = null;
     _eventsDrained = null;
+    _logCallable?.close();
+    _logCallable = null;
   }
 
   void _check(int rc, String action) {

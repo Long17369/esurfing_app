@@ -1,5 +1,6 @@
 import 'dart:ffi';
 
+import 'package:esurfing_app/src/data/log_repository.dart';
 import 'package:esurfing_app/src/ffi/esf_bindings.dart';
 import 'package:esurfing_app/src/ffi/esf_models.dart';
 import 'package:esurfing_app/src/ffi/esf_types.dart';
@@ -17,7 +18,18 @@ void main() {
     });
 
     test('EsfCallbacks 为四个指针', () {
+      final pointerSize = sizeOf<IntPtr>();
       expect(sizeOf<EsfCallbacks>(), 4 * sizeOf<Pointer<Void>>());
+      expect(sizeOf<EsfLogRecord>(), pointerSize == 8 ? 48 : 28);
+    });
+
+    test('核心结构化日志级别映射到 App 级别', () {
+      expect(logLevelFromCore(EsfLogLevel.trace), LogLevel.debug);
+      expect(logLevelFromCore(EsfLogLevel.debug), LogLevel.debug);
+      expect(logLevelFromCore(EsfLogLevel.info), LogLevel.info);
+      expect(logLevelFromCore(EsfLogLevel.warn), LogLevel.warn);
+      expect(logLevelFromCore(EsfLogLevel.error), LogLevel.error);
+      expect(logLevelFromCore(99), LogLevel.info);
     });
 
     test('EsfAbi 与头文件数值宏一致', () {
@@ -39,9 +51,12 @@ void main() {
       expect(version.build, 1);
       expect(version.text, '1.3.0+1');
       expect(
-        const EsfVersion(major: 1, minor: 3, patch: 0, build: 1).compareTo(
-          const EsfVersion(major: 1, minor: 3, patch: 1, build: 0),
-        ),
+        const EsfVersion(
+          major: 1,
+          minor: 3,
+          patch: 0,
+          build: 1,
+        ).compareTo(const EsfVersion(major: 1, minor: 3, patch: 1, build: 0)),
         lessThan(0),
       );
       expect(EsfVersion.tryParse('1.2.4')?.build, 0);
@@ -109,10 +124,7 @@ void main() {
         allOf(contains('esf_init'), contains('升级')),
       );
       expect(
-        EsfBindings.compatibilityError(
-          version: version,
-          ownedEvents: false,
-        ),
+        EsfBindings.compatibilityError(version: version, ownedEvents: false),
         contains('esf_set_owned_event_cb'),
       );
     });

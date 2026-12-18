@@ -44,6 +44,10 @@ class LogsPage extends StatelessWidget {
                             text: entries.map((e) => e.formatted).join('\n'),
                           ),
                         );
+                        controller.logs.add(
+                          '复制当前显示日志：${entries.length} 条（级别 ${level.label}）',
+                          source: 'ui/logs',
+                        );
                         if (context.mounted) {
                           _toast(context, '已复制 ${entries.length} 条日志');
                         }
@@ -130,6 +134,7 @@ class LogsPage extends StatelessWidget {
         );
         if (days == null) return;
         await logs.setRetentionDays(days);
+        logs.add('设置日志保留天数：$days', source: 'ui/logs');
         if (context.mounted) _toast(context, '日志保留设置已保存');
       } else if (action == 'old') {
         final versions = await logs.oldVersions();
@@ -171,24 +176,34 @@ class LogsPage extends StatelessWidget {
         );
         if (confirmed != true) return;
         await logs.deleteOldVersion(name);
+        logs.add('清理旧版本日志：$name', source: 'ui/logs');
         if (context.mounted) _toast(context, '已清理 $name');
       }
     } catch (error) {
+      logs.add(
+        '日志操作失败（操作：$action）：$error',
+        level: LogLevel.error,
+        source: 'ui/logs',
+      );
       if (context.mounted) _toast(context, '日志操作失败：$error');
     }
   }
 
   Future<void> _export(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
+    final logs = controller.logs;
     try {
+      logs.add('开始导出日志 ZIP（包含全部级别与旧版本）', source: 'ui/logs');
       if (Platform.isAndroid) {
-        final saved = await controller.logs.withDocumentExport(
+        final saved = await logs.withDocumentExport(
           (file, name) => AndroidShell.exportLogDocument(file.path, name),
         );
+        logs.add('导出日志完成：${saved ? '已保存' : '用户取消或未保存'}', source: 'ui/logs');
         if (context.mounted && saved) _toast(context, '已导出完整历史日志');
         return;
       }
-      final file = await controller.logs.exportToFile();
+      final file = await logs.exportToFile();
+      logs.add('导出日志完成：${file.path}', source: 'ui/logs');
       if (!context.mounted) return;
       await showDialog<void>(
         context: context,
@@ -225,6 +240,7 @@ class LogsPage extends StatelessWidget {
         ),
       );
     } catch (error) {
+      logs.add('导出日志失败：$error', level: LogLevel.error, source: 'ui/logs');
       if (!context.mounted) return;
       messenger
         ..clearSnackBars()
@@ -368,7 +384,11 @@ class _LogTile extends StatelessWidget {
   Widget build(BuildContext context) => ListTile(
     dense: true,
     leading: _LevelDot(level: entry.level),
-    title: Text(entry.message),
+    title: Text(
+      entry.source.isEmpty
+          ? entry.message
+          : '[${entry.source}] ${entry.message}',
+    ),
     subtitle: Text(entry.time.toLocal().toString().split('.').first),
   );
 }

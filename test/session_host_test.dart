@@ -16,6 +16,7 @@ class FakeBindings extends EsfBindings {
     bool supportsWifiRecovery = false,
     this.missingSymbol,
     this.initStatus = EsfStatus.ok,
+    this.structuredLogs = false,
   }) : _wifiRecovery = supportsWifiRecovery,
        super.fromLibrary(DynamicLibrary.process());
 
@@ -24,8 +25,41 @@ class FakeBindings extends EsfBindings {
   final bool _wifiRecovery;
   final String? missingSymbol;
   final int initStatus;
+  final bool structuredLogs;
   @override
   bool get supportsWifiRecovery => _wifiRecovery;
+  EsfLogCbDart? logCallback;
+
+  @override
+  EsfSetLogCbDart? get setLogCallback => structuredLogs
+      ? (client, callback, user) {
+          logCallback = callback.asFunction<EsfLogCbDart>();
+        }
+      : null;
+
+  void emitLog(int level, String module, String text, {int event = 1}) {
+    final record = calloc<EsfLogRecord>();
+    final modulePtr = module.toNativeUtf8();
+    final textPtr = text.toNativeUtf8();
+    final stampPtr = '2026-12-18 18:00:00'.toNativeUtf8();
+    try {
+      record.ref
+        ..structSize = sizeOf<EsfLogRecord>()
+        ..abiVersion = EsfAbi.abiVersion
+        ..level = level
+        ..module = modulePtr
+        ..text = textPtr
+        ..timestamp = stampPtr
+        ..event = event;
+      logCallback?.call(nullptr, record);
+    } finally {
+      calloc.free(record);
+      malloc.free(modulePtr);
+      malloc.free(textPtr);
+      malloc.free(stampPtr);
+    }
+  }
+
   final List<String> networkOperations = [];
   final List<Map<String, Object?>> appliedConfigs = [];
   Map<String, Object?>? _config;
@@ -386,10 +420,7 @@ void main() {
       final host = HostHarness(bindings);
       await host.start();
       final version = await host.command('version');
-      expect(
-        (version['data'] as Map)['compatibilityError'],
-        contains('初始化失败'),
-      );
+      expect((version['data'] as Map)['compatibilityError'], contains('初始化失败'));
       final reply = await host.command('connect', params.toMap());
       expect(reply['ok'], false);
       expect(reply['error'], contains('原生后端初始化失败'));
@@ -398,6 +429,34 @@ void main() {
       expect(bindings.borrowedInstalled, false);
       await host.close();
     }
+  });
+
+  test('结构化日志回调同步复制级别/模块/文本并发送给 UI', () async {
+    final bindings = FakeBindings(structuredLogs: true);
+    final host = HostHarness(bindings);
+    await host.start();
+    final version = await host.command('version');
+    expect((version['data'] as Map)['structuredLogs'], true);
+    final connect = await host.command('connect', params.toMap());
+    expect(connect['ok'], true, reason: '${connect['error']}');
+    expect(bindings.logCallback, isNotNull);
+    bindings.emitLog(
+      EsfLogLevel.warn,
+      'keep',
+      '续期失败 Error-Code=14',
+      event: EsfEventKind.log,
+    );
+    await host.command('startKeep');
+    final logs = host.received
+        .where((m) => m['type'] == 'log')
+        .cast<Map>()
+        .toList();
+    expect(logs, isNotEmpty);
+    expect(logs.last['level'], EsfLogLevel.warn);
+    expect(logs.last['module'], 'keep');
+    expect(logs.last['text'], '续期失败 Error-Code=14');
+    expect(logs.last['timestamp'], '2026-12-18 18:00:00');
+    await host.close();
   });
 
   test('esf_config 映射宿主设置并保留核心默认续期', () async {
@@ -452,5 +511,4 @@ void main() {
       await host.close();
     }
   });
-
 }

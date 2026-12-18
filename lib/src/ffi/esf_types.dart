@@ -53,6 +53,14 @@ abstract final class EsfMode {
   };
 }
 
+abstract final class EsfLogLevel {
+  static const int trace = 0;
+  static const int debug = 1;
+  static const int info = 2;
+  static const int warn = 3;
+  static const int error = 4;
+}
+
 abstract final class EsfEventKind {
   static const int log = 0;
   static const int step = 1;
@@ -88,6 +96,27 @@ abstract final class EsfAbi {
   static const int versionPatch = 0;
   static const int versionBuild = 1;
   static const int abiVersion = 1;
+}
+
+/// 与 `esf_log_record` 字段一一对应（ABI 兼容，读取前校验头字段）。
+final class EsfLogRecord extends Struct {
+  @Size()
+  external int structSize;
+
+  @Uint32()
+  external int abiVersion;
+
+  @Uint32()
+  external int level;
+
+  external Pointer<Utf8> module;
+
+  external Pointer<Utf8> text;
+
+  external Pointer<Utf8> timestamp;
+
+  @Uint32()
+  external int event;
 }
 
 /// 与 `esf_version_info` 字段一一对应。
@@ -165,6 +194,15 @@ final class EsfConfig extends Struct {
   external double keepRenewInterval;
 }
 
+typedef EsfLogCbNative = Void Function(
+  Pointer<Void> user,
+  Pointer<EsfLogRecord> record,
+);
+typedef EsfLogCbDart = void Function(
+  Pointer<Void> user,
+  Pointer<EsfLogRecord> record,
+);
+
 typedef EsfEventCbNative = Void Function(
   Pointer<Void> user,
   Int32 event,
@@ -227,6 +265,17 @@ typedef EsfSetOwnedEventCbNative = Void Function(
 typedef EsfSetOwnedEventCbDart = void Function(
   Pointer<EsfClient> client,
   Pointer<NativeFunction<EsfOwnedEventCbNative>> cb,
+  Pointer<Void> user,
+);
+
+typedef EsfSetLogCbNative = Void Function(
+  Pointer<EsfClient> client,
+  Pointer<NativeFunction<EsfLogCbNative>> cb,
+  Pointer<Void> user,
+);
+typedef EsfSetLogCbDart = void Function(
+  Pointer<EsfClient> client,
+  Pointer<NativeFunction<EsfLogCbNative>> cb,
   Pointer<Void> user,
 );
 
@@ -306,7 +355,9 @@ typedef EsfQueryDart = int Function(
 typedef EsfVersionInfoGetNative = Int32 Function(Pointer<EsfVersionInfo> out);
 typedef EsfVersionInfoGetDart = int Function(Pointer<EsfVersionInfo> out);
 
-typedef EsfInitOptionsInitNative = Void Function(Pointer<EsfInitOptions> options);
+typedef EsfInitOptionsInitNative = Void Function(
+  Pointer<EsfInitOptions> options,
+);
 typedef EsfInitOptionsInitDart = void Function(Pointer<EsfInitOptions> options);
 
 typedef EsfInitNative = Int32 Function(Pointer<EsfInitOptions> options);

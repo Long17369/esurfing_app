@@ -69,6 +69,8 @@ class AppController extends ChangeNotifier {
   Future<void>? _shutdownFuture;
   StreamSubscription<SessionSnapshot>? _stateSubscription;
   StreamSubscription<SessionEvent>? _eventSubscription;
+  StreamSubscription<SessionLog>? _logSubscription;
+  bool _structuredCoreLogs = false;
   String? _nativeCompatibilityError = '原生后端尚未就绪，请稍后重试';
 
   AppConfig get config => _config;
@@ -137,6 +139,45 @@ class AppController extends ChangeNotifier {
     return '$text 秒';
   }
 
+  /// 日志中账号只保留前后少量字符，避免完整学号/手机号落盘。
+  static String maskAccount(String value) {
+    final text = value.trim();
+    if (text.isEmpty) return '无';
+    if (text.length <= 4) return '****';
+    if (text.length < 8) {
+      return '${text[0]}***${text[text.length - 1]}';
+    }
+    return '${text.substring(0, 3)}****${text.substring(text.length - 4)}';
+  }
+
+  /// 日志中的 SSID 脱敏；空值明确标记，避免与未提供混淆。
+  static String maskSsid(String value) {
+    final text = value.trim();
+    if (text.isEmpty) return '无';
+    if (text.length <= 2) return '**';
+    return '${text[0]}***${text[text.length - 1]}';
+  }
+
+  String get _accountContext {
+    final account = activeAccount?.account ?? _snapshot.account;
+    return maskAccount(account);
+  }
+
+  String _keepConfigSummary() {
+    final account = activeAccount;
+    final interval = keepIntervalLabel(account?.keepInterval ?? 0);
+    return '间隔=$interval，续期=43200秒，重试=默认(10秒/60秒，6次)，'
+        'reauth=默认3次';
+  }
+
+  String get _routeContext {
+    final route = _sentWifiRoute;
+    final ssid = _wifiSessionSsid.isEmpty ? targetSsid : _wifiSessionSsid;
+    if (route == null) return '未绑定（SSID=${maskSsid(ssid)}）';
+    return 'SSID=${maskSsid(ssid)}，handle=${route.handle}，'
+        'ipv4=${route.ipv4}，gateway=${route.gateway}';
+  }
+
   /// 本次登录实际使用的客户端模式：主页覆盖优先，其次账号配置。
   int get sessionMode =>
       _sessionMode ?? EsfMode.normalize(activeAccount?.mode ?? EsfMode.auto);
@@ -170,22 +211,28 @@ class AppController extends ChangeNotifier {
 
     _stateSubscription = _host.states.listen(_onState);
     _eventSubscription = _host.events.listen(_onEvent);
+    _logSubscription = _host.logs.listen(_onCoreLog);
     try {
       await _host.start();
       final version = await _host.send('version');
       _nativeVersion = version['version']?.toString() ?? '';
       _nativeWifiRecovery = version['wifiRecovery'] == true;
-      logs.add('应用版本：${AppVersion.current.display}');
-      logs.add('原生后端版本：$_nativeVersion');
+      _structuredCoreLogs = version['structuredLogs'] == true;
+      logs.add('应用版本：${AppVersion.current.display}', source: 'app/lifecycle');
+      logs.add('原生后端版本：$_nativeVersion', source: 'app/lifecycle');
+      logs.add(
+        '核心日志通道：${_structuredCoreLogs ? '结构化回调' : '旧事件回调（兼容）'}',
+        source: 'app/lifecycle',
+      );
       _nativeCompatibilityError = version['compatibilityError'] as String?;
       if (_nativeCompatibilityError != null) {
         _lastError = _nativeCompatibilityError!;
-        logs.add(_lastError, level: LogLevel.error);
+        logs.add(_lastError, level: LogLevel.error, source: 'app/lifecycle');
       }
     } catch (error) {
       _lastError = '原生后端加载失败：$error';
       _nativeCompatibilityError = _lastError;
-      logs.add(_lastError, level: LogLevel.error);
+      logs.add(_lastError, level: LogLevel.error, source: 'app/lifecycle');
     }
 
     if (_disposed) return;
@@ -198,7 +245,7 @@ class AppController extends ChangeNotifier {
   bool _canLogin() {
     final error = _nativeCompatibilityError;
     if (error == null) return true;
-    _fail(error);
+    _fail(error, stage: '原生后端检查', source: 'app/lifecycle');
     return false;
   }
 
@@ -232,7 +279,7 @@ class AppController extends ChangeNotifier {
     }
     final account = activeAccount;
     if (account == null) {
-      _fail('请先添加账号');
+      _fail('请先添加账号', stage: 'Wi-Fi 登录准备', source: 'app/wifi');
       return;
     }
     _wifiAutoLoginSuppression = null;
@@ -273,7 +320,7 @@ class AppController extends ChangeNotifier {
       }
       _pendingWifiAccount = account;
       _pendingWifiDeadline = DateTime.now().add(const Duration(seconds: 120));
-      logs.add(wifiWaitingMessage);
+      logs.add(wifiWaitingMessage, source: 'app/wifi');
       notifyListeners();
       if (!needsPermission &&
           !_wifiAssociated(target) &&
@@ -290,7 +337,7 @@ class AppController extends ChangeNotifier {
   /// 放弃「等待 Wi-Fi → 自动登录」。
   void cancelWaitingForWifi() {
     if (!waitingForWifi) return;
-    logs.add('已取消等待 Wi-Fi $waitingForWifiSsid');
+    logs.add('已取消等待 Wi-Fi ${maskSsid(waitingForWifiSsid)}', source: 'app/wifi');
     _clearWifiWait();
     notifyListeners();
   }
@@ -335,7 +382,11 @@ class AppController extends ChangeNotifier {
         .listen(
           _onWifiNetworks,
           onError: (Object error) {
-            logs.add('Wi-Fi 状态监听失败：$error', level: LogLevel.warn);
+            logs.add(
+              'Wi-Fi 状态监听失败：$error',
+              level: LogLevel.warn,
+              source: 'app/wifi',
+            );
             _onWifiNetworks(WifiNetworkSnapshot.unsupported);
           },
         );
@@ -376,9 +427,13 @@ class AppController extends ChangeNotifier {
 
     if (previous.ssid != next.ssid && _wifiSessionSsid.isEmpty) {
       if (next.ssid.isEmpty) {
-        logs.add('Wi-Fi 已断开');
+        logs.add(
+          'Wi-Fi 已断开：${maskSsid(previous.ssid)}',
+          level: LogLevel.warn,
+          source: 'app/wifi',
+        );
       } else {
-        logs.add('Wi-Fi 已连接：${next.ssid}');
+        logs.add('Wi-Fi 已连接：${maskSsid(next.ssid)}', source: 'app/wifi');
       }
     }
 
@@ -407,7 +462,24 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (route == null) {
-      logs.add('目标 Wi-Fi 暂不可用：保留会话票据，等待链路恢复');
+      logs.add(
+        '目标 Wi-Fi 暂不可用：保留会话票据，等待链路恢复'
+        '（$_routeContext）',
+        level: LogLevel.warn,
+        source: 'app/wifi',
+      );
+    } else if (previous == null) {
+      logs.add(
+        '目标 Wi-Fi 已恢复：路由=${route.handle}，ipv4=${route.ipv4}',
+        source: 'app/wifi',
+      );
+    } else if (!previous.sameRoute(route)) {
+      logs.add(
+        '切换目标 Wi-Fi 路由：SSID=${maskSsid(ssid)}，'
+        'handle=${previous.handle}→${route.handle}，'
+        'ipv4=${previous.ipv4}→${route.ipv4}',
+        source: 'app/wifi',
+      );
     }
     _sentWifiRoute = route;
     if (route != null) _lastSessionWifiHandle = route.handle;
@@ -421,7 +493,9 @@ class AppController extends ChangeNotifier {
         'route': route?.toMap(),
       });
     } catch (error) {
-      if (_wifiSessionId == sessionId) _fail('更新目标 Wi-Fi 失败：$error');
+      if (_wifiSessionId == sessionId) {
+        _fail('更新目标 Wi-Fi 失败：$error', stage: '更新 Wi-Fi 路由', source: 'app/wifi');
+      }
     }
   }
 
@@ -437,7 +511,7 @@ class AppController extends ChangeNotifier {
         _clearWifiWait();
         // 先占位，避免同一个 tick 里 _maybeAutoLoginOnWifi 再派发一次登录。
         _autoLoginSsidDone = target;
-        logs.add('Wi-Fi $target 已可用，继续登录');
+        logs.add('Wi-Fi ${maskSsid(target)} 已可用，继续登录', source: 'app/wifi');
         unawaited(login());
       } else if (_pendingWifiDeadline != null &&
           DateTime.now().isAfter(_pendingWifiDeadline!)) {
@@ -446,8 +520,10 @@ class AppController extends ChangeNotifier {
           !_wifi.permissionGranted && !_wifiNetworks.permissionGranted
               ? '无法识别目标 Wi-Fi：请授予精确位置权限后重试'
               : _wifiAssociated(target)
-              ? '已连接 Wi-Fi $target，但网络仍不可用，请检查 IP 地址和系统定位后重试'
-              : '等待 Wi-Fi $target 超时，请检查系统定位和 Wi-Fi 连接后重试',
+              ? '已连接 Wi-Fi ${maskSsid(target)}，但网络仍不可用，请检查 IP 地址和系统定位后重试'
+              : '等待 Wi-Fi ${maskSsid(target)} 超时，请检查系统定位和 Wi-Fi 连接后重试',
+          stage: '等待目标 Wi-Fi',
+          source: 'app/wifi',
         );
       }
       return;
@@ -493,14 +569,17 @@ class AppController extends ChangeNotifier {
         return;
       case WifiAutoLoginDecision.disabled:
         _autoLoginSsidDone = target;
-        logs.add('已连上 $target（该账号未开启 Wi-Fi 自动登录）');
+        logs.add(
+          '已连上 ${maskSsid(target)}（该账号未开启 Wi-Fi 自动登录）',
+          source: 'app/wifi',
+        );
         return;
       case WifiAutoLoginDecision.keepSession:
         _autoLoginSsidDone = target;
         return;
       case WifiAutoLoginDecision.login:
         _autoLoginSsidDone = target;
-        logs.add('检测到目标 Wi-Fi $target，自动登录');
+        logs.add('检测到目标 Wi-Fi ${maskSsid(target)}，自动登录', source: 'app/wifi');
         unawaited(login());
         return;
     }
@@ -518,7 +597,7 @@ class AppController extends ChangeNotifier {
       if (_snapshot.isBusy) {
         _snapshot = const SessionSnapshot(phase: SessionPhase.error);
       }
-      _fail('登录失败：$error');
+      _fail('登录失败：$error', stage: '登录流程', source: 'app/login');
     } finally {
       _loginInFlight = false;
       if (!_disposed) notifyListeners();
@@ -528,12 +607,12 @@ class AppController extends ChangeNotifier {
   Future<void> _login() async {
     final account = activeAccount;
     if (account == null) {
-      _fail('请先添加账号');
+      _fail('请先添加账号', stage: '登录准备', source: 'app/login');
       return;
     }
     if (_snapshot.isBusy) return;
     if (_snapshot.isOnline) {
-      _fail('已有账号在线，请先断开再登录其它账号');
+      _fail('已有账号在线，请先断开再登录其它账号', stage: '登录准备', source: 'app/login');
       return;
     }
 
@@ -542,20 +621,30 @@ class AppController extends ChangeNotifier {
       message: '正在读取凭据',
     );
     notifyListeners();
+    logs.add(
+      '登录阶段：准备（读取账号 ${maskAccount(account.account)} 的凭据）',
+      source: 'app/login',
+    );
     final password = await credentials.read(account.account) ?? '';
     if (_disposed) return;
     if (password.isEmpty) {
       _snapshot = const SessionSnapshot(phase: SessionPhase.error);
-      _fail('账号 ${account.account} 没有保存密码，请重新输入');
+      _fail(
+        '账号 ${maskAccount(account.account)} 没有保存密码，请重新输入',
+        stage: '登录准备',
+        source: 'app/login',
+      );
       return;
     }
 
     _lastError = '';
     notifyListeners();
     logs.add(
-      '开始登录：${account.account}（${EsfMode.label(sessionMode)}'
+      '开始登录：${maskAccount(account.account)}（${EsfMode.label(sessionMode)}'
       '${hasSessionModeOverride ? '，主页覆盖' : ''}；'
-      '保活间隔 ${keepIntervalLabel(account.keepInterval)}）',
+      '保活间隔 ${keepIntervalLabel(account.keepInterval)}；'
+      '目标 Wi-Fi ${maskSsid(account.wifiSsid)}）',
+      source: 'app/login',
     );
 
     try {
@@ -566,13 +655,21 @@ class AppController extends ChangeNotifier {
           account.wifiConnectOnLogin &&
           route == null) {
         _snapshot = const SessionSnapshot(phase: SessionPhase.error);
-        _fail('目标 Wi-Fi 尚不可用，无法开始认证。');
+        _fail(
+          '目标 Wi-Fi ${maskSsid(target)} 尚不可用，无法开始认证。',
+          stage: '登录准备',
+          source: 'app/login',
+        );
         return;
       }
       if (route != null) {
         if (!_nativeWifiRecovery) {
           _snapshot = const SessionSnapshot(phase: SessionPhase.error);
-          _fail('当前原生库不支持 Wi-Fi 会话恢复，请更新应用。');
+          _fail(
+            '当前原生库不支持 Wi-Fi 会话恢复，请更新应用。',
+            stage: '登录准备',
+            source: 'app/login',
+          );
           return;
         }
         if (account.keepEnabled) {
@@ -581,7 +678,11 @@ class AppController extends ChangeNotifier {
           if (route == null || _disposed) {
             await _setAndroidService(false);
             _snapshot = const SessionSnapshot(phase: SessionPhase.error);
-            _fail('目标 Wi-Fi 已断开，未开始认证。');
+            _fail(
+              '目标 Wi-Fi ${maskSsid(target)} 已断开，未开始认证。',
+              stage: '登录准备',
+              source: 'app/login',
+            );
             return;
           }
         }
@@ -590,6 +691,12 @@ class AppController extends ChangeNotifier {
         _sentWifiRoute = route;
         _lastSessionWifiHandle = route.handle;
       }
+      logs.add(
+        '登录阶段：取票与认证请求（账号 ${maskAccount(account.account)}；'
+        '模式=${EsfMode.label(sessionMode)}；'
+        '路由=${route == null ? '未绑定' : 'handle=${route.handle}, ipv4=${route.ipv4}'}）',
+        source: 'app/login',
+      );
       final result = await _host.send(
         'connect',
         SessionParams(
@@ -618,7 +725,13 @@ class AppController extends ChangeNotifier {
             ? '$message。目标 Wi-Fi 的门户或认证服务未能访问，请查看连接日志。'
             : message;
         _lastError = _decorateError(code, issue);
-        logs.add(_lastError, level: LogLevel.error);
+        logs.add(
+          '登录失败（阶段：认证；状态=${EsfStatus.describe(status is int ? status : EsfStatus.unexpected)}；'
+          '错误码=${code.isEmpty ? '无' : code}；账号=${maskAccount(account.account)}）：'
+          '$_lastError',
+          level: LogLevel.error,
+          source: 'app/login',
+        );
         notifyListeners();
         return;
       }
@@ -633,10 +746,18 @@ class AppController extends ChangeNotifier {
           await configRepository.save(nextConfig);
           _config = nextConfig;
         } catch (error) {
-          logs.add('登录成功，但保存 MAC 失败：$error', level: LogLevel.warn);
+          logs.add(
+            '登录成功，但保存 MAC 失败：$error',
+            level: LogLevel.warn,
+            source: 'app/login',
+          );
         }
       }
-      logs.add('登录成功');
+      logs.add(
+        '登录成功（账号=${maskAccount(account.account)}；'
+        '状态=${_snapshot.phase.name}；路由=${route == null ? '未绑定' : 'handle=${route.handle}'}）',
+        source: 'app/login',
+      );
       if (account.keepEnabled) await startKeep();
     } catch (error) {
       _clearWifiSession();
@@ -644,7 +765,7 @@ class AppController extends ChangeNotifier {
       if (_snapshot.isBusy) {
         _snapshot = const SessionSnapshot(phase: SessionPhase.error);
       }
-      _fail('登录失败：$error');
+      _fail('登录失败：$error', stage: '登录流程', source: 'app/login');
     }
   }
 
@@ -664,7 +785,11 @@ class AppController extends ChangeNotifier {
       );
       if (!isCurrent() || reachable == null) return;
       if (!reachable) {
-        logs.add('校园网认证成功，但目标 Wi-Fi 的公网探测未通过', level: LogLevel.warn);
+        logs.add(
+          '校园网认证成功，但目标 Wi-Fi 的公网探测未通过（路由=$_routeContext）',
+          level: LogLevel.warn,
+          source: 'app/wifi',
+        );
         return;
       }
       final requested = await _android.invokeMethod<bool>(
@@ -672,15 +797,23 @@ class AppController extends ChangeNotifier {
         args,
       );
       if (isCurrent() && requested == true) {
-        logs.add('已请求 Android 重新验证目标 Wi-Fi');
+        logs.add('已请求 Android 重新验证目标 Wi-Fi', source: 'app/wifi');
       }
     } on PlatformException catch (error) {
       if (isCurrent()) {
-        logs.add('目标 Wi-Fi 重新验证请求失败：${error.code}', level: LogLevel.warn);
+        logs.add(
+          '目标 Wi-Fi 重新验证请求失败：${error.code}',
+          level: LogLevel.warn,
+          source: 'app/wifi',
+        );
       }
     } on MissingPluginException {
       if (isCurrent()) {
-        logs.add('当前平台未提供 Wi-Fi 重新验证接口', level: LogLevel.warn);
+        logs.add(
+          '当前平台未提供 Wi-Fi 重新验证接口',
+          level: LogLevel.warn,
+          source: 'app/wifi',
+        );
       }
     }
   }
@@ -715,6 +848,12 @@ class AppController extends ChangeNotifier {
         handle: handle,
       );
     }
+    logs.add(
+      '手动断开：账号=${account == null ? '无' : maskAccount(account.account)}；'
+      '阶段=${_snapshot.phase.name}；角色=${_snapshot.isOnline ? '在线' : '未在线'}；'
+      '网络绑定=$_routeContext',
+      source: 'app/session',
+    );
     _clearWifiWait();
     _clearWifiSession();
     _lastError = '';
@@ -725,13 +864,15 @@ class AppController extends ChangeNotifier {
         _fail(
           '本地会话已关闭，但服务器注销失败：'
           '${result['errorMessage'] ?? result['errorCode'] ?? '未知错误'}',
+          stage: '断开连接',
+          source: 'app/session',
         );
         return;
       }
 
-      logs.add('已断开连接');
+      logs.add('已断开连接', source: 'app/session');
     } catch (error) {
-      _fail('断开失败：$error');
+      _fail('断开失败：$error', stage: '断开连接', source: 'app/session');
     } finally {
       try {
         await _setAndroidService(false);
@@ -750,27 +891,47 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> startKeep() async {
+    logs.add(
+      '启动保活：${_keepConfigSummary()}；网络绑定=$_routeContext；'
+      '当前状态=${_snapshot.phase.name}（保活运行=${_snapshot.keepRunning}）；'
+      '账号=$_accountContext',
+      source: 'app/keep',
+    );
     try {
-      await _host.send('startKeep');
+      final result = await _host.send('startKeep');
       if (!_keepServiceStarted) {
         await _setAndroidService(
           true,
           wifiLocation: _wifiSessionSsid.isNotEmpty,
         );
       }
-      logs.add('保活已启动');
+      logs.add(
+        '保活已启动（结果：running=${result['running'] ?? _snapshot.keepRunning}；'
+        '状态=${_snapshot.phase.name}；账号=$_accountContext）',
+        source: 'app/keep',
+      );
     } catch (error) {
-      _fail('保活启动失败：$error');
+      _fail('保活启动失败：$error', stage: '启动保活', source: 'app/keep');
     }
   }
 
   Future<void> stopKeep() async {
+    logs.add(
+      '停止保活：当前状态=${_snapshot.phase.name}；'
+      '保活运行=${_snapshot.keepRunning}；网络绑定=$_routeContext；'
+      '账号=$_accountContext',
+      source: 'app/keep',
+    );
     try {
-      await _host.send('stopKeep');
+      final result = await _host.send('stopKeep');
       await _setAndroidService(false);
-      logs.add('保活已停止');
+      logs.add(
+        '保活已停止（结果：running=${result['running'] ?? false}；'
+        '状态=${_snapshot.phase.name}）',
+        source: 'app/keep',
+      );
     } catch (error) {
-      _fail('保活停止失败：$error');
+      _fail('保活停止失败：$error', stage: '停止保活', source: 'app/keep');
     }
   }
 
@@ -788,14 +949,22 @@ class AppController extends ChangeNotifier {
         );
         _keepServiceStarted = true;
         if (wifiLocation && scoped != true) {
-          logs.add('未能在前台取得 Wi-Fi 识别权限；后台重连可能需要先打开应用。', level: LogLevel.warn);
+          logs.add(
+            '未能在前台取得 Wi-Fi 识别权限；后台重连可能需要先打开应用。',
+            level: LogLevel.warn,
+            source: 'app/android',
+          );
         }
       } else {
         _keepServiceStarted = false;
         await _android.invokeMethod<void>('stopSessionService');
       }
     } on PlatformException catch (error) {
-      logs.add('前台服务调用失败：${error.message}', level: LogLevel.warn);
+      logs.add(
+        '前台服务调用失败：${error.message}',
+        level: LogLevel.warn,
+        source: 'app/android',
+      );
     } on MissingPluginException {
       // 非 Android 壳或测试环境。
     }
@@ -820,7 +989,7 @@ class AppController extends ChangeNotifier {
     bool wifiConnectOnLogin = true,
   }) async {
     if (id != null && isAccountLocked(id)) {
-      _fail('该账号正在使用中，请先断开连接再修改配置');
+      _fail('该账号正在使用中，请先断开连接再修改配置', stage: '修改账号', source: 'app/account');
       return false;
     }
     final existing = id == null
@@ -859,7 +1028,7 @@ class AppController extends ChangeNotifier {
     );
     await configRepository.save(nextConfig);
     _config = nextConfig;
-    logs.add('已保存账号：${profile.account}');
+    logs.add('已保存账号：${maskAccount(profile.account)}', source: 'app/account');
     _restartWifiWatch();
     notifyListeners();
     return true;
@@ -867,7 +1036,7 @@ class AppController extends ChangeNotifier {
 
   Future<void> deleteAccount(String id) async {
     if (isAccountLocked(id)) {
-      _fail('该账号正在使用中，请先断开连接再删除');
+      _fail('该账号正在使用中，请先断开连接再删除', stage: '删除账号', source: 'app/account');
       return;
     }
     final target = _config.accounts.where((a) => a.id == id).firstOrNull;
@@ -881,6 +1050,7 @@ class AppController extends ChangeNotifier {
     );
     await configRepository.save(nextConfig);
     _config = nextConfig;
+    logs.add('已删除账号：${maskAccount(target.account)}', source: 'app/account');
     if (!list.any((profile) => profile.account == target.account)) {
       await credentials.delete(target.account);
     }
@@ -891,7 +1061,7 @@ class AppController extends ChangeNotifier {
   /// 切换活动账号。已连接时会先断开（UI 会先弹确认）。
   Future<void> setActiveAccount(String id) async {
     if (_snapshot.isBusy || _loginInFlight) {
-      _fail('操作进行中，请稍后再切换账号');
+      _fail('操作进行中，请稍后再切换账号', stage: '切换账号', source: 'app/account');
       return;
     }
     if (_config.activeAccountId == id) return;
@@ -915,6 +1085,8 @@ class AppController extends ChangeNotifier {
     if (_snapshot.isBusy || _snapshot.isOnline) {
       _fail(
         _snapshot.isOnline ? '已连接，请先断开再修改客户端模式' : '连接进行中，请等本次操作结束后再切换客户端模式',
+        stage: '切换客户端模式',
+        source: 'app/account',
       );
       return;
     }
@@ -926,7 +1098,7 @@ class AppController extends ChangeNotifier {
     }
     if (_sessionMode == target) return;
     _sessionMode = target;
-    logs.add('本次登录使用 ${EsfMode.label(target)}（不修改账号配置）');
+    logs.add('本次登录使用 ${EsfMode.label(target)}（不修改账号配置）', source: 'app/account');
     notifyListeners();
   }
 
@@ -934,11 +1106,14 @@ class AppController extends ChangeNotifier {
   void clearSessionMode() {
     if (_sessionMode == null) return;
     if (_snapshot.isBusy || _snapshot.isOnline) {
-      _fail('已连接，请先断开再修改客户端模式');
+      _fail('已连接，请先断开再修改客户端模式', stage: '切换客户端模式', source: 'app/account');
       return;
     }
     _sessionMode = null;
-    logs.add('已回落到账号的客户端模式：${EsfMode.label(sessionMode)}');
+    logs.add(
+      '已回落到账号的客户端模式：${EsfMode.label(sessionMode)}',
+      source: 'app/account',
+    );
     notifyListeners();
   }
 
@@ -952,31 +1127,98 @@ class AppController extends ChangeNotifier {
 
   /// 切换日志页的显示级别并持久化到 `ui.logLevel`。
   Future<void> setLogLevel(LogLevel level) async {
+    final previous = logs.minLevel;
     await updateUi(_config.ui.copyWith(logLevel: level.name));
+    if (previous != level) {
+      logs.add(
+        '切换日志显示级别：${previous.label} → ${level.label}',
+        source: 'app/logs',
+      );
+    }
+  }
+
+  void _onCoreLog(SessionLog log) {
+    if (_disposed) return;
+    final text = log.text.trimRight();
+    if (text.isEmpty) return;
+    final module = log.module.trim();
+    logs.add(
+      text,
+      level: logLevelFromCore(log.level),
+      source: 'core/${module.isEmpty ? 'core' : module}',
+    );
   }
 
   void _onState(SessionSnapshot state) {
     if (_disposed) return;
+    final previous = _snapshot;
+    final keyChanged =
+        previous.phase != state.phase ||
+        previous.isOnline != state.isOnline ||
+        previous.keepRunning != state.keepRunning ||
+        previous.errorCode != state.errorCode ||
+        previous.errorText != state.errorText ||
+        previous.message != state.message;
     _snapshot = state;
     if (state.errorText.isNotEmpty) _lastError = state.errorText;
+    if (keyChanged) {
+      final level = switch (state.phase) {
+        SessionPhase.error => LogLevel.error,
+        SessionPhase.wifiWaiting => LogLevel.warn,
+        SessionPhase.idle when previous.isOnline && !_logoutInFlight =>
+          LogLevel.warn,
+        _
+            when state.errorText.isNotEmpty &&
+                state.errorText != previous.errorText =>
+          LogLevel.error,
+        _ => LogLevel.info,
+      };
+      final reason = state.errorText.isNotEmpty
+          ? state.errorText
+          : (state.message.isEmpty ? '无' : state.message);
+      final code = state.errorCode.isEmpty ? '' : '；错误码=${state.errorCode}';
+      logs.add(
+        '会话状态变化：${previous.phase.name}→${state.phase.name}'
+        '（${previous.phase.label}→${state.phase.label}）；'
+        'online=${previous.isOnline}→${state.isOnline}；'
+        'keepRunning=${previous.keepRunning}→${state.keepRunning}；'
+        '原因=$reason$code；账号=$_accountContext；路由=$_routeContext',
+        level: level,
+        source: 'app/state',
+      );
+    }
     notifyListeners();
   }
 
   void _onEvent(SessionEvent event) {
     if (_disposed) return;
+    if (_structuredCoreLogs) return;
     if (event.text.isEmpty) return;
     final level = switch (event.kind) {
       EsfEventKind.error => LogLevel.error,
-      EsfEventKind.status || EsfEventKind.step => LogLevel.info,
-      _ => LogLevel.debug,
+      EsfEventKind.block => LogLevel.warn,
+      EsfEventKind.log ||
+      EsfEventKind.banner ||
+      EsfEventKind.step ||
+      EsfEventKind.status => LogLevel.info,
+      _ => LogLevel.info,
     };
-    logs.add('[${EsfEventKind.name(event.kind)}] ${event.text}', level: level);
+    logs.add(
+      '[${EsfEventKind.name(event.kind)}] ${event.text}',
+      level: level,
+      source: 'core/event',
+    );
   }
 
-  void _fail(String message) {
+  void _fail(String message, {String stage = '操作', String source = 'app'}) {
     if (_disposed) return;
     _lastError = message;
-    logs.add(message, level: LogLevel.error);
+    logs.add(
+      '$message（阶段：$stage；状态=${_snapshot.phase.name}；'
+      '账号=$_accountContext）',
+      level: LogLevel.error,
+      source: source,
+    );
     notifyListeners();
   }
 
@@ -988,12 +1230,19 @@ class AppController extends ChangeNotifier {
   Future<void> shutdown() => _shutdownFuture ??= _shutdown();
 
   Future<void> _shutdown() async {
+    logs.add(
+      '应用关闭：停止会话宿主（状态=${_snapshot.phase.name}；'
+      '保活运行=${_snapshot.keepRunning}；账号=$_accountContext）',
+      source: 'app/lifecycle',
+    );
     _disposed = true;
     _wifiTimer?.cancel();
     await _wifiNetworkSubscription?.cancel();
     await _stateSubscription?.cancel();
     await _eventSubscription?.cancel();
+    await _logSubscription?.cancel();
     await _host.dispose();
+    logs.add('应用关闭：会话宿主已停止', source: 'app/lifecycle');
   }
 
   @override
