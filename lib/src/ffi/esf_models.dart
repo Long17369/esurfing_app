@@ -1,3 +1,64 @@
+/// 原生核心的四段数值版本（来自 esf_version_info）。
+final class EsfVersion implements Comparable<EsfVersion> {
+  const EsfVersion({
+    required this.major,
+    required this.minor,
+    required this.patch,
+    required this.build,
+  });
+
+  final int major;
+  final int minor;
+  final int patch;
+  final int build;
+
+  String get text => '$major.$minor.$patch+$build';
+
+  static final RegExp _pattern = RegExp(
+    r'^(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?$',
+  );
+
+  static EsfVersion? tryParse(String value) {
+    final match = _pattern.firstMatch(value.trim());
+    if (match == null) return null;
+    final major = int.tryParse(match[1]!);
+    final minor = int.tryParse(match[2]!);
+    final patch = int.tryParse(match[3]!);
+    final build = match[4] == null ? 0 : int.tryParse(match[4]!);
+    if (major == null || minor == null || patch == null || build == null) {
+      return null;
+    }
+    return EsfVersion(
+      major: major,
+      minor: minor,
+      patch: patch,
+      build: build,
+    );
+  }
+
+  @override
+  int compareTo(EsfVersion other) {
+    if (major != other.major) return major.compareTo(other.major);
+    if (minor != other.minor) return minor.compareTo(other.minor);
+    if (patch != other.patch) return patch.compareTo(other.patch);
+    return build.compareTo(other.build);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is EsfVersion &&
+      major == other.major &&
+      minor == other.minor &&
+      patch == other.patch &&
+      build == other.build;
+
+  @override
+  int get hashCode => Object.hash(major, minor, patch, build);
+
+  @override
+  String toString() => text;
+}
+
 enum SessionPhase {
   idle,
   connecting,

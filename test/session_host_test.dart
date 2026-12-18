@@ -12,22 +12,30 @@ import 'package:flutter_test/flutter_test.dart';
 class FakeBindings extends EsfBindings {
   FakeBindings({
     this.owned = true,
-    this.nativeVersion = '1.2.1',
+    this.nativeVersion = '1.3.0+1',
     bool supportsWifiRecovery = false,
+    this.missingSymbol,
+    this.initStatus = EsfStatus.ok,
   }) : _wifiRecovery = supportsWifiRecovery,
        super.fromLibrary(DynamicLibrary.process());
 
   final bool owned;
   final String nativeVersion;
   final bool _wifiRecovery;
+  final String? missingSymbol;
+  final int initStatus;
   @override
   bool get supportsWifiRecovery => _wifiRecovery;
   final List<String> networkOperations = [];
+  final List<Map<String, Object?>> appliedConfigs = [];
+  Map<String, Object?>? _config;
   int created = 0;
   int destroyed = 0;
   int loggedIn = 0;
   int freed = 0;
   int loginStatus = EsfStatus.ok;
+  int configGetStatus = EsfStatus.ok;
+  int configApplyStatus = EsfStatus.ok;
   bool failSetup = false;
   bool failLogout = false;
   bool borrowedInstalled = false;
@@ -35,6 +43,14 @@ class FakeBindings extends EsfBindings {
 
   @override
   String get version => nativeVersion;
+
+  @override
+  String? get sessionCompatibilityError => EsfBindings.compatibilityError(
+    version: EsfVersion.tryParse(nativeVersion),
+    ownedEvents: owned,
+    missingSymbol: missingSymbol,
+    initStatus: initStatus,
+  );
 
   @override
   EsfSetOwnedEventCbDart? get setOwnedEventCb => owned
@@ -65,9 +81,6 @@ class FakeBindings extends EsfBindings {
   }
 
   @override
-  void optionsInit(Pointer<EsfOptions> options) {}
-
-  @override
   int setAccount(Pointer<EsfClient> client, String account, String password) =>
       EsfStatus.ok;
 
@@ -75,10 +88,72 @@ class FakeBindings extends EsfBindings {
   int setClientId(Pointer<EsfClient> client, String? value) =>
       failSetup ? -1 : EsfStatus.ok;
 
+  static Map<String, Object?> _readConfig(Pointer<EsfConfig> config) => {
+    'structSize': config.ref.structSize,
+    'abiVersion': config.ref.abiVersion,
+    'preTerm': config.ref.preTerm,
+    'keep': config.ref.keep,
+    'keepInterval': config.ref.keepInterval,
+    'keepRetry': config.ref.keepRetry,
+    'keepRetryLong': config.ref.keepRetryLong,
+    'keepRetryTries': config.ref.keepRetryTries,
+    'keepReauthAfter': config.ref.keepReauthAfter,
+    'keepRenewInterval': config.ref.keepRenewInterval,
+  };
+
+  static void _writeConfig(Pointer<EsfConfig> config, Map<String, Object?> v) {
+    config.ref.structSize = v['structSize']! as int;
+    config.ref.abiVersion = v['abiVersion']! as int;
+    config.ref.preTerm = v['preTerm']! as int;
+    config.ref.keep = v['keep']! as int;
+    config.ref.keepInterval = v['keepInterval']! as double;
+    config.ref.keepRetry = v['keepRetry']! as double;
+    config.ref.keepRetryLong = v['keepRetryLong']! as double;
+    config.ref.keepRetryTries = v['keepRetryTries']! as int;
+    config.ref.keepReauthAfter = v['keepReauthAfter']! as int;
+    config.ref.keepRenewInterval = v['keepRenewInterval']! as double;
+  }
+
   @override
-  int login(
+  void configInit(Pointer<EsfConfig> config) {
+    _writeConfig(config, {
+      'structSize': sizeOf<EsfConfig>(),
+      'abiVersion': EsfAbi.abiVersion,
+      'preTerm': 1,
+      'keep': -1,
+      'keepInterval': 0.0,
+      'keepRetry': 0.0,
+      'keepRetryLong': 0.0,
+      'keepRetryTries': 0,
+      'keepReauthAfter': -1,
+      'keepRenewInterval': 43200.0,
+    });
+  }
+
+  @override
+  int configGet(Pointer<EsfClient> client, Pointer<EsfConfig> out) {
+    if (configGetStatus != EsfStatus.ok) return configGetStatus;
+    final config = _config;
+    if (config == null) {
+      configInit(out);
+    } else {
+      _writeConfig(out, config);
+    }
+    return EsfStatus.ok;
+  }
+
+  @override
+  int configApply(Pointer<EsfClient> client, Pointer<EsfConfig> config) {
+    if (configApplyStatus != EsfStatus.ok) return configApplyStatus;
+    final snapshot = _readConfig(config);
+    _config = snapshot;
+    appliedConfigs.add(snapshot);
+    return EsfStatus.ok;
+  }
+
+  @override
+  int loginEx(
     Pointer<EsfClient> client,
-    Pointer<EsfOptions> options,
     Pointer<Pointer<Utf8>> code,
     Pointer<Pointer<Utf8>> message,
   ) {
@@ -88,9 +163,8 @@ class FakeBindings extends EsfBindings {
   }
 
   @override
-  int logout(
+  int logoutEx(
     Pointer<EsfClient> client,
-    Pointer<EsfOptions> options,
     Pointer<Pointer<Utf8>> code,
     Pointer<Pointer<Utf8>> message,
   ) {
@@ -112,17 +186,13 @@ class FakeBindings extends EsfBindings {
   }
 
   @override
-  int keepStart(Pointer<EsfClient> client, Pointer<EsfOptions> options) {
+  int keepStartEx(Pointer<EsfClient> client) {
     networkOperations.add('start');
     return EsfStatus.ok;
   }
 
   @override
-  int keepResume(
-    Pointer<EsfClient> client,
-    Pointer<EsfOptions> options,
-    bool linkChanged,
-  ) {
+  int keepResumeEx(Pointer<EsfClient> client, bool linkChanged) {
     networkOperations.add(linkChanged ? 'reauth' : 'verify');
     return EsfStatus.ok;
   }
@@ -251,6 +321,7 @@ void main() {
     for (final bindings in [
       FakeBindings(owned: false),
       FakeBindings(nativeVersion: '2.0.0'),
+      FakeBindings(missingSymbol: 'esf_init'),
     ]) {
       final host = HostHarness(bindings);
       await host.start();
@@ -307,4 +378,79 @@ void main() {
     expect(bindings.destroyed, 1);
     expect(bindings.freed, 2);
   });
+  test('esf_init 失败在创建客户端和认证前阻断并报告原因', () async {
+    for (final bindings in [
+      FakeBindings(initStatus: EsfStatus.version),
+      FakeBindings(initStatus: EsfStatus.abi),
+    ]) {
+      final host = HostHarness(bindings);
+      await host.start();
+      final version = await host.command('version');
+      expect(
+        (version['data'] as Map)['compatibilityError'],
+        contains('初始化失败'),
+      );
+      final reply = await host.command('connect', params.toMap());
+      expect(reply['ok'], false);
+      expect(reply['error'], contains('原生后端初始化失败'));
+      expect(bindings.created, 0);
+      expect(bindings.loggedIn, 0);
+      expect(bindings.borrowedInstalled, false);
+      await host.close();
+    }
+  });
+
+  test('esf_config 映射宿主设置并保留核心默认续期', () async {
+    final bindings = FakeBindings();
+    final host = HostHarness(bindings);
+    await host.start();
+    await host.command('connect', {
+      ...params.toMap(),
+      'preTerm': false,
+      'keepInterval': 30.0,
+    });
+    var config = bindings.appliedConfigs.last;
+    expect(config['structSize'], sizeOf<EsfConfig>());
+    expect(config['abiVersion'], EsfAbi.abiVersion);
+    expect(config['preTerm'], 0);
+    expect(config['keep'], -1);
+    expect(config['keepInterval'], 30.0);
+    expect(config['keepRetry'], 0.0);
+    expect(config['keepRetryLong'], 0.0);
+    expect(config['keepRetryTries'], 0);
+    expect(config['keepReauthAfter'], -1);
+    expect(config['keepRenewInterval'], 43200.0);
+
+    await host.command('startKeep');
+    config = bindings.appliedConfigs.last;
+    expect(config['preTerm'], 0);
+    expect(config['keep'], 0);
+    expect(config['keepInterval'], 30.0);
+    expect(config['keepRenewInterval'], 43200.0);
+
+    await host.command('disconnect');
+    config = bindings.appliedConfigs.last;
+    expect(config['preTerm'], 0);
+    expect(config['keep'], -1);
+    expect(config['keepInterval'], 30.0);
+    await host.close();
+  });
+
+  test('配置读取或应用失败阻止登录并销毁客户端', () async {
+    for (final bindings in [
+      FakeBindings()..configGetStatus = EsfStatus.abi,
+      FakeBindings()..configApplyStatus = EsfStatus.invalidArg,
+    ]) {
+      final host = HostHarness(bindings);
+      await host.start();
+      final reply = await host.command('connect', params.toMap());
+      expect(reply['ok'], false);
+      expect(bindings.loggedIn, 0);
+      expect(bindings.destroyed, 1);
+      final state = host.received.lastWhere((m) => m['type'] == 'state');
+      expect((state['state'] as Map)['phase'], 'error');
+      await host.close();
+    }
+  });
+
 }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:esurfing_app/src/app_version.dart';
 import 'package:esurfing_app/src/data/log_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -24,7 +25,7 @@ void main() {
         downloadsDirectory: Directory(p.join(base.path, 'downloads')),
         temporaryDirectory: base,
         legacyDirectories: [external],
-        version: version,
+        version: AppVersion.parse(version),
         clock: () => now,
         maxFileBytes: size,
       );

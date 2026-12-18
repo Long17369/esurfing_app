@@ -124,13 +124,11 @@ class SessionHost {
       throw StateError('esf_create 失败（内存不足）');
     }
     _client = client;
-    Pointer<EsfOptions> options = nullptr;
     final codeOut = calloc<Pointer<Utf8>>();
     final messageOut = calloc<Pointer<Utf8>>();
     try {
       _installCallbacks(client);
       _keepInterval = params.keepInterval;
-      options = _makeOptions(preTerm: params.preTerm, keep: -1);
       _check(_b.setAccount(client, params.account, params.password), '设置账号');
       if (params.clientId.isEmpty) {
         throw StateError('Client-ID 为空，拒绝连接（会导致设备互相踢下线）');
@@ -156,8 +154,9 @@ class SessionHost {
         _wifiSessionId = params.wifiSessionId;
       }
 
+      _applyConfig(client, preTerm: params.preTerm, keep: -1);
       _sendState(SessionPhase.authenticating, '正在登录');
-      final rc = _b.login(client, options, codeOut, messageOut);
+      final rc = _b.loginEx(client, codeOut, messageOut);
       final code = _b.takeString(codeOut);
       final message = _b.takeString(messageOut);
       if (rc != EsfStatus.ok) {
@@ -211,7 +210,6 @@ class SessionHost {
     } finally {
       _b.free(codeOut.value);
       _b.free(messageOut.value);
-      if (options != nullptr) calloc.free(options);
       calloc.free(codeOut);
       calloc.free(messageOut);
     }
@@ -225,7 +223,6 @@ class SessionHost {
     }
     _sendState(SessionPhase.disconnecting, '正在断开');
     _stopKeepInternal(client);
-    Pointer<EsfOptions> options = nullptr;
     final codeOut = calloc<Pointer<Utf8>>();
     final messageOut = calloc<Pointer<Utf8>>();
     try {
@@ -233,8 +230,8 @@ class SessionHost {
         _sendState(SessionPhase.idle, '已断开');
         return const {'ok': false, 'errorMessage': '目标 Wi-Fi 不可用'};
       }
-      options = _makeOptions(preTerm: false, keep: -1);
-      final rc = _b.logout(client, options, codeOut, messageOut);
+      _applyConfig(client, preTerm: false, keep: -1);
+      final rc = _b.logoutEx(client, codeOut, messageOut);
       final code = _b.takeString(codeOut);
       final message = _b.takeString(messageOut);
       _sendState(SessionPhase.idle, '已断开');
@@ -248,7 +245,6 @@ class SessionHost {
       _teardownClient();
       _b.free(codeOut.value);
       _b.free(messageOut.value);
-      if (options != nullptr) calloc.free(options);
       calloc.free(codeOut);
       calloc.free(messageOut);
     }
@@ -268,21 +264,17 @@ class SessionHost {
   }
 
   Map<String, Object?> _runKeep(Pointer<EsfClient> client) {
-    final options = _makeOptions(preTerm: false, keep: 0);
-    try {
-      final rc = _verifyWifi
-          ? _b.keepResume(client, options, _refreshWifi)
-          : _b.keepStart(client, options);
-      if (rc != EsfStatus.ok) {
-        throw StateError('esf_keep_start 失败：${EsfStatus.describe(rc)}');
-      }
-      _verifyWifi = false;
-      _refreshWifi = false;
-      _sendState(SessionPhase.keeping, '保活中');
-      return {'ok': true, 'running': true};
-    } finally {
-      calloc.free(options);
+    _applyConfig(client, preTerm: false, keep: 0);
+    final rc = _verifyWifi
+        ? _b.keepResumeEx(client, _refreshWifi)
+        : _b.keepStartEx(client);
+    if (rc != EsfStatus.ok) {
+      throw StateError('esf_keep_start 失败：${EsfStatus.describe(rc)}');
     }
+    _verifyWifi = false;
+    _refreshWifi = false;
+    _sendState(SessionPhase.keeping, '保活中');
+    return {'ok': true, 'running': true};
   }
 
   Map<String, Object?> _stopKeep() {
@@ -336,20 +328,23 @@ class SessionHost {
     }
   }
 
-  Pointer<EsfOptions> _makeOptions({required bool preTerm, required int keep}) {
-    final options = calloc<EsfOptions>();
+  void _applyConfig(
+    Pointer<EsfClient> client, {
+    required bool preTerm,
+    required int keep,
+  }) {
+    final config = calloc<EsfConfig>();
     try {
-      _b.optionsInit(options);
-      options.ref.preTerm = preTerm ? 1 : 0;
-      options.ref.keep = keep;
+      _b.configInit(config);
+      _check(_b.configGet(client, config), '读取配置');
+      config.ref.preTerm = preTerm ? 1 : 0;
+      config.ref.keep = keep;
       // 0 表示让核心用自己的内置默认值（10s），所以只在用户给了正数时覆盖。
-      if (_keepInterval > 0) {
-        options.ref.keepInterval = _keepInterval;
-      }
-      return options;
-    } catch (_) {
-      calloc.free(options);
-      rethrow;
+      // keep_renew_interval 保持 config_init 给出的核心默认（12 小时）。
+      config.ref.keepInterval = _keepInterval > 0 ? _keepInterval : 0;
+      _check(_b.configApply(client, config), '应用配置');
+    } finally {
+      calloc.free(config);
     }
   }
 

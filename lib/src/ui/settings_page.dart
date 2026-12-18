@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 
+import '../app_version.dart';
 import '../platform/android_shell.dart';
 import '../platform/desktop_shell.dart';
 import '../platform/wifi_shell.dart';
@@ -289,38 +289,31 @@ class _AboutTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<PackageInfo>(
-      future: PackageInfo.fromPlatform(),
-      builder: (context, snapshot) {
-        final info = snapshot.data;
-        return Column(
-          children: [
-            ListTile(
-              title: const Text('应用版本'),
-              trailing: Text(
-                info == null ? '-' : '${info.version} (${info.buildNumber})',
-              ),
-            ),
-            ListTile(
-              title: const Text('原生后端'),
-              trailing: Text(nativeVersion.isEmpty ? '-' : nativeVersion),
-            ),
-            ListTile(
-              title: const Text('平台'),
-              trailing: Text(Platform.operatingSystem),
-            ),
-            const ListTile(title: Text('分发方式'), trailing: Text('侧载')),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 4, 16, 24),
-              child: Text(
-                '原生后端与 App 通过 C ABI 通信。macOS 支持菜单栏常驻；'
-                '未签名、未公证构建的 Keychain 和登录项能力受系统限制。iOS 尚未支持。',
-                style: TextStyle(fontSize: 12),
-              ),
-            ),
-          ],
-        );
-      },
+    final version = AppVersion.current;
+    return Column(
+      children: [
+        ListTile(
+          title: const Text('应用版本'),
+          trailing: Text(version.display),
+        ),
+        ListTile(
+          title: const Text('原生后端'),
+          trailing: Text(nativeVersion.isEmpty ? '-' : nativeVersion),
+        ),
+        ListTile(
+          title: const Text('平台'),
+          trailing: Text(Platform.operatingSystem),
+        ),
+        const ListTile(title: Text('分发方式'), trailing: Text('侧载')),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(16, 4, 16, 24),
+          child: Text(
+            '原生后端与 App 通过 C ABI 通信。macOS 支持菜单栏常驻；'
+            '未签名、未公证构建的 Keychain 和登录项能力受系统限制。iOS 尚未支持。',
+            style: TextStyle(fontSize: 12),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -14,6 +14,8 @@ abstract final class EsfStatus {
   static const int invalidArg = 6;
   static const int noMemory = 7;
   static const int cancelled = 8;
+  static const int abi = 9;
+  static const int version = 10;
 
   static String describe(int rc) => switch (rc) {
     ok => '成功',
@@ -25,6 +27,8 @@ abstract final class EsfStatus {
     invalidArg => '参数不合法',
     noMemory => '内存不足',
     cancelled => '已取消',
+    abi => 'ABI 不匹配',
+    version => '版本不满足要求',
     _ => '未知错误($rc)',
   };
 }
@@ -77,8 +81,65 @@ final class EsfCallbacks extends Struct {
   external Pointer<NativeFunction<EsfCancelCbNative>> onCancel;
 }
 
-/// 与 `esf_options` 字段一一对应。Dart FFI 会按 C ABI 自动补齐对齐。
-final class EsfOptions extends Struct {
+/// 核心编译期版本宏与 ABI 的 Dart 镜像（见 esurfing_c/include/esurfing.h）。
+abstract final class EsfAbi {
+  static const int versionMajor = 1;
+  static const int versionMinor = 3;
+  static const int versionPatch = 0;
+  static const int versionBuild = 1;
+  static const int abiVersion = 1;
+}
+
+/// 与 `esf_version_info` 字段一一对应。
+final class EsfVersionInfo extends Struct {
+  @Size()
+  external int structSize;
+
+  @Uint32()
+  external int abiVersion;
+
+  @Uint32()
+  external int major;
+
+  @Uint32()
+  external int minor;
+
+  @Uint32()
+  external int patch;
+
+  @Uint32()
+  external int build;
+}
+
+/// 与 `esf_init_options` 字段一一对应。
+final class EsfInitOptions extends Struct {
+  @Size()
+  external int structSize;
+
+  @Uint32()
+  external int abiVersion;
+
+  @Uint32()
+  external int requiredVersionMajor;
+
+  @Uint32()
+  external int requiredVersionMinor;
+
+  @Uint32()
+  external int requiredVersionPatch;
+
+  @Uint32()
+  external int requiredVersionBuild;
+}
+
+/// 与 `esf_config` 字段一一对应。Dart FFI 会按 C ABI 自动补齐对齐。
+final class EsfConfig extends Struct {
+  @Size()
+  external int structSize;
+
+  @Uint32()
+  external int abiVersion;
+
   @Int32()
   external int preTerm;
 
@@ -99,6 +160,9 @@ final class EsfOptions extends Struct {
 
   @Int32()
   external int keepReauthAfter;
+
+  @Double()
+  external double keepRenewInterval;
 }
 
 typedef EsfEventCbNative = Void Function(
@@ -239,42 +303,53 @@ typedef EsfQueryDart = int Function(
   Pointer<Pointer<Utf8>> outMac,
 );
 
-typedef EsfOptionsInitNative = Void Function(Pointer<EsfOptions> options);
-typedef EsfOptionsInitDart = void Function(Pointer<EsfOptions> options);
+typedef EsfVersionInfoGetNative = Int32 Function(Pointer<EsfVersionInfo> out);
+typedef EsfVersionInfoGetDart = int Function(Pointer<EsfVersionInfo> out);
 
-typedef EsfLoginNative = Int32 Function(
+typedef EsfInitOptionsInitNative = Void Function(Pointer<EsfInitOptions> options);
+typedef EsfInitOptionsInitDart = void Function(Pointer<EsfInitOptions> options);
+
+typedef EsfInitNative = Int32 Function(Pointer<EsfInitOptions> options);
+typedef EsfInitDart = int Function(Pointer<EsfInitOptions> options);
+
+typedef EsfConfigInitNative = Void Function(Pointer<EsfConfig> config);
+typedef EsfConfigInitDart = void Function(Pointer<EsfConfig> config);
+
+typedef EsfConfigGetNative = Int32 Function(
   Pointer<EsfClient> client,
-  Pointer<EsfOptions> options,
+  Pointer<EsfConfig> out,
+);
+typedef EsfConfigGetDart = int Function(
+  Pointer<EsfClient> client,
+  Pointer<EsfConfig> out,
+);
+
+typedef EsfConfigApplyNative = Int32 Function(
+  Pointer<EsfClient> client,
+  Pointer<EsfConfig> config,
+);
+typedef EsfConfigApplyDart = int Function(
+  Pointer<EsfClient> client,
+  Pointer<EsfConfig> config,
+);
+
+typedef EsfLoginExNative = Int32 Function(
+  Pointer<EsfClient> client,
   Pointer<Pointer<Utf8>> outErrorCode,
   Pointer<Pointer<Utf8>> outErrorMessage,
 );
-typedef EsfLoginDart = int Function(
+typedef EsfLoginExDart = int Function(
   Pointer<EsfClient> client,
-  Pointer<EsfOptions> options,
   Pointer<Pointer<Utf8>> outErrorCode,
   Pointer<Pointer<Utf8>> outErrorMessage,
 );
 
-typedef EsfKeepStartNative = Int32 Function(
-  Pointer<EsfClient> client,
-  Pointer<EsfOptions> options,
-);
-typedef EsfKeepStartDart = int Function(
-  Pointer<EsfClient> client,
-  Pointer<EsfOptions> options,
-);
+typedef EsfKeepStartExNative = Int32 Function(Pointer<EsfClient> client);
+typedef EsfKeepStartExDart = int Function(Pointer<EsfClient> client);
 
 typedef EsfKeepStopNative = Int32 Function(Pointer<EsfClient> client);
-typedef EsfKeepResumeNative = Int32 Function(
-  Pointer<EsfClient>,
-  Pointer<EsfOptions>,
-  Int32,
-);
-typedef EsfKeepResumeDart = int Function(
-  Pointer<EsfClient>,
-  Pointer<EsfOptions>,
-  int,
-);
+typedef EsfKeepResumeExNative = Int32 Function(Pointer<EsfClient>, Int32);
+typedef EsfKeepResumeExDart = int Function(Pointer<EsfClient>, int);
 typedef EsfKeepStopDart = int Function(Pointer<EsfClient> client);
 
 typedef EsfKeepRunningNative = Int32 Function(Pointer<EsfClient> client);

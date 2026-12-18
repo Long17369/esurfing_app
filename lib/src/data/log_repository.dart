@@ -2,10 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../app_version.dart';
 import 'log_storage.dart';
 
 enum LogLevel { debug, info, warn, error }
@@ -61,7 +61,7 @@ class LogRepository extends ChangeNotifier {
   final Directory? downloadsDirectory;
   final Directory? temporaryDirectory;
   final List<Directory>? legacyDirectories;
-  final String? version;
+  final AppVersion? version;
   final DateTime Function() _now;
   final int _maxBytes;
   final List<LogEntry> _recent = [];
@@ -114,11 +114,7 @@ class LogRepository extends ChangeNotifier {
       final store = LogStorage(
         _support ?? await getApplicationSupportDirectory(),
       );
-      var writerVersion = version;
-      if (writerVersion == null) {
-        final info = await PackageInfo.fromPlatform();
-        writerVersion = '${info.version}+${info.buildNumber}';
-      }
+      final writerVersion = (version ?? AppVersion.current).full;
       final legacy = [...?legacyDirectories];
       if (legacyDirectories == null && Platform.isAndroid) {
         final external = await getExternalStorageDirectory();

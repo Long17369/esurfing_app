@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../app_version.dart';
 import '../data/config_repository.dart';
 import '../data/credential_store.dart';
 import '../data/device_identity.dart';
@@ -174,6 +175,7 @@ class AppController extends ChangeNotifier {
       final version = await _host.send('version');
       _nativeVersion = version['version']?.toString() ?? '';
       _nativeWifiRecovery = version['wifiRecovery'] == true;
+      logs.add('应用版本：${AppVersion.current.display}');
       logs.add('原生后端版本：$_nativeVersion');
       _nativeCompatibilityError = version['compatibilityError'] as String?;
       if (_nativeCompatibilityError != null) {
