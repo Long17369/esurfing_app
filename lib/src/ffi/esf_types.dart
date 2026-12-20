@@ -194,11 +194,14 @@ final class EsfConfig extends Struct {
   external double keepRenewInterval;
 }
 
-typedef EsfLogCbNative = Void Function(
+/// v1.4.0 起：`esf_set_owned_log_cb` 的结构化日志回调。record 与 module/text/
+/// timestamp 是核心一次 malloc 的同一块内存，所有权转移给宿主（读完对 record
+/// 调一次 `esf_free`），异步宿主（NativeCallable.listener）才能在回调返回后读取。
+typedef EsfOwnedLogCbNative = Void Function(
   Pointer<Void> user,
   Pointer<EsfLogRecord> record,
 );
-typedef EsfLogCbDart = void Function(
+typedef EsfOwnedLogCbDart = void Function(
   Pointer<Void> user,
   Pointer<EsfLogRecord> record,
 );
@@ -268,14 +271,14 @@ typedef EsfSetOwnedEventCbDart = void Function(
   Pointer<Void> user,
 );
 
-typedef EsfSetLogCbNative = Void Function(
+typedef EsfSetOwnedLogCbNative = Void Function(
   Pointer<EsfClient> client,
-  Pointer<NativeFunction<EsfLogCbNative>> cb,
+  Pointer<NativeFunction<EsfOwnedLogCbNative>> cb,
   Pointer<Void> user,
 );
-typedef EsfSetLogCbDart = void Function(
+typedef EsfSetOwnedLogCbDart = void Function(
   Pointer<EsfClient> client,
-  Pointer<NativeFunction<EsfLogCbNative>> cb,
+  Pointer<NativeFunction<EsfOwnedLogCbNative>> cb,
   Pointer<Void> user,
 );
 

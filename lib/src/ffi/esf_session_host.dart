@@ -24,8 +24,8 @@ class SessionHost {
   EsfBindings? _bindings;
   Pointer<EsfClient>? _client;
   NativeCallable<EsfOwnedEventCbNative>? _ownedEventCallable;
-  NativeCallable<EsfLogCbNative>? _logCallable;
-  Completer<void>? _eventsDrained;
+  NativeCallable<EsfOwnedLogCbNative>? _ownedLogCallable;
+  Completer<void>? _callbacksDrained;
   bool _online = false;
   bool _keepRequested = false;
   bool _wifiAvailable = true;
@@ -82,7 +82,7 @@ class SessionHost {
           'version': _b.version,
           'compatibilityError': _b.sessionCompatibilityError,
           'wifiRecovery': _b.supportsWifiRecovery,
-          'structuredLogs': _b.setLogCallback != null,
+          'structuredLogs': _b.setOwnedLogCb != null,
         };
       case 'connect':
         return _connect(SessionParams.fromMap(payload));
@@ -350,16 +350,12 @@ class SessionHost {
     }
   }
 
+  /// 所有核心回调都是 owned + listener：数据归宿主，回调返回后再异步读取也安全。
+  /// 核心每条事件都会同时投递一条带同一 event 的结构化日志，所以有 owned 日志时
+  /// 只装它一个 listener，没有（旧库）才退回 owned 事件。
   void _installCallbacks(Pointer<EsfClient> client) {
-    final setOwned = _b.setOwnedEventCb!;
-    _ownedEventCallable ??= NativeCallable<EsfOwnedEventCbNative>.listener(
-      _onOwnedNativeEvent,
-    );
-    final setLog = _b.setLogCallback;
-    if (setLog != null) {
-      _logCallable ??= _createLogCallable(_ui);
-      setLog(client, _logCallable!.nativeFunction, nullptr);
-    }
+    final setOwnedEvents = _b.setOwnedEventCb!;
+    final setOwnedLogs = _b.setOwnedLogCb;
 
     final callbacks = calloc<EsfCallbacks>();
     try {
@@ -372,22 +368,31 @@ class SessionHost {
       calloc.free(callbacks);
     }
 
-    setOwned(client, _ownedEventCallable!.nativeFunction, nullptr);
+    if (setOwnedLogs != null) {
+      _ownedLogCallable ??= NativeCallable<EsfOwnedLogCbNative>.listener(
+        _onOwnedLog,
+      );
+      setOwnedLogs(client, _ownedLogCallable!.nativeFunction, nullptr);
+    } else {
+      _ownedEventCallable ??= NativeCallable<EsfOwnedEventCbNative>.listener(
+        _onOwnedNativeEvent,
+      );
+      setOwnedEvents(client, _ownedEventCallable!.nativeFunction, nullptr);
+    }
   }
 
-  /// 结构化日志的字符串仅在回调期间有效，必须同步复制后再发送；
-  /// isolateGroupBound 可在任意线程同步调用，回调只捕获 SendPort，避免捕获
-  /// SessionHost 实例（isolate group 要求回调闭包值可平凡共享）。
-  static NativeCallable<EsfLogCbNative> _createLogCallable(SendPort ui) {
-    final port = ui;
-    void onLog(Pointer<Void> user, Pointer<EsfLogRecord> record) {
-      if (record == nullptr) return;
+  void _onOwnedLog(Pointer<Void> user, Pointer<EsfLogRecord> record) {
+    if (record == nullptr) {
+      _callbacksDrained?.complete();
+      return;
+    }
+    try {
       final value = record.ref;
       if (value.structSize != sizeOf<EsfLogRecord>() ||
           value.abiVersion != EsfAbi.abiVersion) {
         return;
       }
-      port.send({
+      _ui.send({
         'type': 'log',
         'level': value.level,
         'module': decodeNativeUtf8(value.module),
@@ -395,14 +400,15 @@ class SessionHost {
         'timestamp': decodeNativeUtf8(value.timestamp),
         'event': value.event,
       });
+    } finally {
+      // record 与三个字符串是同一块内存，只释放 record 一次。
+      _b.free(record.cast());
     }
-
-    return NativeCallable<EsfLogCbNative>.isolateGroupBound(onLog);
   }
 
   void _onOwnedNativeEvent(Pointer<Void> user, int kind, Pointer<Utf8> text) {
     if (kind == -1 && text == nullptr) {
-      _eventsDrained?.complete();
+      _callbacksDrained?.complete();
       return;
     }
     try {
@@ -413,23 +419,39 @@ class SessionHost {
     }
   }
 
+  /// destroy 已 join 生产者。往同一 trampoline 投哨兵，等此前排队的 owned 数据
+  /// 全部释放后才能关闭 listener。
   Future<void> _closeCallbacks() async {
-    final callable = _ownedEventCallable;
-    if (callable == null) return;
-    // destroy 已 join 生产者。投递同一 trampoline 的哨兵，等待此前排队的
-    // owned 文本全部释放后才能关闭 listener。
-    _eventsDrained = Completer<void>();
-    callable.nativeFunction.asFunction<EsfOwnedEventCbDart>()(
-      nullptr,
-      -1,
-      nullptr,
-    );
-    await _eventsDrained!.future;
-    callable.close();
-    _ownedEventCallable = null;
-    _eventsDrained = null;
-    _logCallable?.close();
-    _logCallable = null;
+    final logs = _ownedLogCallable;
+    if (logs != null) {
+      await _drain(
+        () => logs.nativeFunction.asFunction<EsfOwnedLogCbDart>()(
+          nullptr,
+          nullptr,
+        ),
+      );
+      logs.close();
+      _ownedLogCallable = null;
+    }
+    final events = _ownedEventCallable;
+    if (events != null) {
+      await _drain(
+        () => events.nativeFunction.asFunction<EsfOwnedEventCbDart>()(
+          nullptr,
+          -1,
+          nullptr,
+        ),
+      );
+      events.close();
+      _ownedEventCallable = null;
+    }
+  }
+
+  Future<void> _drain(void Function() postSentinel) async {
+    final drained = _callbacksDrained = Completer<void>();
+    postSentinel();
+    await drained.future;
+    _callbacksDrained = null;
   }
 
   void _check(int rc, String action) {
