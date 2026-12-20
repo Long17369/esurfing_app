@@ -470,6 +470,7 @@ class AppController extends ChangeNotifier {
         '切换目标 Wi-Fi 路由：SSID=${maskSsid(ssid)}，'
         'handle=${previous.handle}→${route.handle}，'
         'ipv4=${previous.ipv4}→${route.ipv4}',
+        level: LogLevel.debug,
         source: 'app/wifi',
       );
     }
@@ -615,6 +616,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     logs.add(
       '登录阶段：准备（读取账号 ${maskAccount(account.account)} 的凭据）',
+      level: LogLevel.debug,
       source: 'app/login',
     );
     final password = await credentials.read(account.account) ?? '';
@@ -687,6 +689,7 @@ class AppController extends ChangeNotifier {
         '登录阶段：取票与认证请求（账号 ${maskAccount(account.account)}；'
         '模式=${EsfMode.label(sessionMode)}；'
         '路由=${route == null ? '未绑定' : 'handle=${route.handle}, ipv4=${route.ipv4}'}）',
+        level: LogLevel.debug,
         source: 'app/login',
       );
       final result = await _host.send(
@@ -789,7 +792,11 @@ class AppController extends ChangeNotifier {
         args,
       );
       if (isCurrent() && requested == true) {
-        logs.add('已请求 Android 重新验证目标 Wi-Fi', source: 'app/wifi');
+        logs.add(
+          '已请求 Android 重新验证目标 Wi-Fi',
+          level: LogLevel.debug,
+          source: 'app/wifi',
+        );
       }
     } on PlatformException catch (error) {
       if (isCurrent()) {
@@ -1176,10 +1183,8 @@ class AppController extends ChangeNotifier {
     final level = switch (event.kind) {
       EsfEventKind.error => LogLevel.error,
       EsfEventKind.block => LogLevel.warn,
-      EsfEventKind.log ||
-      EsfEventKind.banner ||
-      EsfEventKind.step ||
-      EsfEventKind.status => LogLevel.info,
+      EsfEventKind.status || EsfEventKind.banner => LogLevel.info,
+      EsfEventKind.log || EsfEventKind.step => LogLevel.debug,
       _ => LogLevel.info,
     };
     logs.add(

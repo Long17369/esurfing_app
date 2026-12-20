@@ -360,8 +360,9 @@ Android 平台层还提供 `WifiShell.networkSnapshot()` 和 `WifiShell.networkE
   `app/lifecycle`）和 Core 事件回调 `core/event`；日志管理操作（导出、清理、切换
   级别等）也会写入 `ui/logs`/`app/logs` 审计记录。
 - Core 日志只通过 owned 事件回调（`esf_set_owned_event_cb`）进入 App，由 App 按
-  事件类型分级记录：ERROR 记为 ERROR，BLOCK 记为 WARN，LOG/BANNER/STEP/STATUS
-  及未知类型记为 INFO，来源统一为 `core/event`。
+  事件语义分级记录：ERROR → ERROR，BLOCK → WARN，STATUS/BANNER → INFO，
+  LOG/STEP → DEBUG，未知类型按 INFO 处理，来源统一为 `core/event`。核心内部
+  结构化日志的 DEBUG/INFO/WARN 级别通过既有事件映射传递，不新增 C API 回调。
 - 关键会话事件按变化记录：状态切换（含前后状态、原因、账号与 SSID 脱敏上下文）、
   登录各阶段、启停保活参数（间隔、43200 秒续期、重试/reauth 阈值、网络绑定）和
   错误阶段；不记录密码、票据、密钥，账号与 SSID 脱敏后写入磁盘。

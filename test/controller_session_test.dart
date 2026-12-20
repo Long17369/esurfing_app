@@ -572,13 +572,21 @@ void main() {
 
       LogEntry entry(String message) =>
           logs.recent.firstWhere((e) => e.message.contains(message));
-      expect(entry('普通日志').level, LogLevel.info);
-      expect(entry('步骤事件').level, LogLevel.info);
+      expect(entry('普通日志').level, LogLevel.debug);
+      expect(entry('步骤事件').level, LogLevel.debug);
       expect(entry('状态事件').level, LogLevel.info);
       expect(entry('标题事件').level, LogLevel.info);
       expect(entry('警示事件').level, LogLevel.warn);
       expect(entry('失败事件').level, LogLevel.error);
       expect(entry('未知事件').level, LogLevel.info);
+      // 默认 INFO 视图只保留正常信息/警示/错误，细节事件留待 DEBUG 视图。
+      final visible = logs.visible.map((e) => e.message).join('\n');
+      expect(visible, isNot(contains('普通日志')));
+      expect(visible, isNot(contains('步骤事件')));
+      expect(visible, contains('状态事件'));
+      expect(visible, contains('标题事件'));
+      expect(visible, contains('警示事件'));
+      expect(visible, contains('失败事件'));
       for (final message in [
         '普通日志',
         '步骤事件',
@@ -716,6 +724,20 @@ void main() {
       expect(messages, isNot(contains('super-secret-pass')));
       expect(messages, isNot(contains('13800001234')));
       expect(messages, isNot(contains('Campus')));
+
+      LogEntry byText(String text) =>
+          logs.recent.firstWhere((e) => e.message.contains(text));
+      expect(byText('登录阶段：准备').level, LogLevel.debug);
+      expect(byText('取票与认证请求').level, LogLevel.debug);
+      expect(byText('开始登录').level, LogLevel.info);
+      expect(byText('登录成功').level, LogLevel.info);
+      expect(byText('启动保活').level, LogLevel.info);
+      expect(byText('保活已启动').level, LogLevel.info);
+      expect(byText('停止保活').level, LogLevel.info);
+      expect(byText('保活已停止').level, LogLevel.info);
+      expect(byText('切换日志显示级别').level, LogLevel.info);
+      expect(byText('应用关闭：停止会话宿主').level, LogLevel.info);
+      expect(byText('应用关闭：会话宿主已停止').level, LogLevel.info);
     });
   });
 }

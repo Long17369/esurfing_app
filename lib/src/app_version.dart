@@ -19,7 +19,7 @@ final class AppVersion implements Comparable<AppVersion> {
     major: 1,
     minor: 5,
     patch: 0,
-    build: 25,
+    build: 26,
   );
 
   String get name => '$major.$minor.$patch';
