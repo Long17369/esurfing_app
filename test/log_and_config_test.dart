@@ -37,19 +37,14 @@ void main() {
       expect(LogLevelX.parse('warn'), LogLevel.warn);
     });
 
-    test('核心级别映射与日志来源展示', () {
-      expect(logLevelFromCore(0), LogLevel.debug);
-      expect(logLevelFromCore(1), LogLevel.debug);
-      expect(logLevelFromCore(2), LogLevel.info);
-      expect(logLevelFromCore(3), LogLevel.warn);
-      expect(logLevelFromCore(4), LogLevel.error);
+    test('日志来源展示与旧格式兼容', () {
       final entry = LogEntry(
         DateTime(2026, 1, 1),
         LogLevel.info,
-        '续期成功',
-        source: 'core/keep',
+        '普通日志',
+        source: 'core/event',
       );
-      expect(entry.formatted, contains('[INFO] [core/keep] 续期成功'));
+      expect(entry.formatted, contains('[INFO] [core/event] 普通日志'));
       expect(
         LogEntry(DateTime(2026, 1, 1), LogLevel.info, '旧').formatted,
         contains('[INFO] 旧'),
@@ -112,6 +107,18 @@ void main() {
       final roundTrip = UiConfig.fromJson(destroyOnly.toJson());
       expect(roundTrip.hideInBackground, isFalse);
       expect(roundTrip.autoDestroyBackgroundUi, isTrue);
+    });
+  });
+
+  group('日志脱敏', () {
+    test('账号与 SSID 只保留必要首尾字符', () {
+      expect(AppController.maskAccount(''), '无');
+      expect(AppController.maskAccount('1234'), '****');
+      expect(AppController.maskAccount('1234567'), '1***7');
+      expect(AppController.maskAccount('13800001234'), '138****1234');
+      expect(AppController.maskSsid(''), '无');
+      expect(AppController.maskSsid('ab'), '**');
+      expect(AppController.maskSsid('Campus'), 'C***s');
     });
   });
 

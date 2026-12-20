@@ -21,17 +21,6 @@ extension LogLevelX on LogLevel {
   }
 }
 
-/// 把核心 `esf_log_level`（Trace=0..Error=4）映射到 App 日志级别。
-LogLevel logLevelFromCore(int level, {LogLevel fallback = LogLevel.info}) {
-  return switch (level) {
-    0 || 1 => LogLevel.debug,
-    2 => LogLevel.info,
-    3 => LogLevel.warn,
-    4 => LogLevel.error,
-    _ => fallback,
-  };
-}
-
 class LogEntry {
   LogEntry(this.time, this.level, this.message, {this.source = ''});
 

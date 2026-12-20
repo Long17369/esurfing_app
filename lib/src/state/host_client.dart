@@ -11,23 +11,6 @@ class SessionEvent {
   final String text;
 }
 
-/// 核心结构化日志经后台 isolate 复制后的消息（指针内容已拷贝）。
-class SessionLog {
-  const SessionLog({
-    required this.level,
-    required this.module,
-    required this.text,
-    this.timestamp = '',
-    this.event = 0,
-  });
-
-  final int level;
-  final String module;
-  final String text;
-  final String timestamp;
-  final int event;
-}
-
 /// UI isolate 侧的宿主代理：命令 + 状态流 + 原生事件流。
 class HostClient {
   HostClient({this._entryPoint = sessionHostMain});
@@ -39,8 +22,6 @@ class HostClient {
       StreamController<SessionSnapshot>.broadcast();
   final StreamController<SessionEvent> _events =
       StreamController<SessionEvent>.broadcast();
-  final StreamController<SessionLog> _logs =
-      StreamController<SessionLog>.broadcast();
   final Completer<SendPort> _ready = Completer<SendPort>();
 
   final ReceivePort _isolateErrors = ReceivePort();
@@ -54,7 +35,6 @@ class HostClient {
 
   Stream<SessionSnapshot> get states => _states.stream;
   Stream<SessionEvent> get events => _events.stream;
-  Stream<SessionLog> get logs => _logs.stream;
 
   Future<void> start() => _startFuture ??= _start();
 
@@ -153,17 +133,6 @@ class HostClient {
           ),
         );
         break;
-      case 'log':
-        _logs.add(
-          SessionLog(
-            level: (message['level'] as num?)?.toInt() ?? 2,
-            module: message['module']?.toString() ?? '',
-            text: message['text']?.toString() ?? '',
-            timestamp: message['timestamp']?.toString() ?? '',
-            event: (message['event'] as num?)?.toInt() ?? 0,
-          ),
-        );
-        break;
     }
   }
 
@@ -210,6 +179,5 @@ class HostClient {
     _isolateExits.close();
     await _states.close();
     await _events.close();
-    await _logs.close();
   }
 }

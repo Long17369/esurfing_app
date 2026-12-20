@@ -69,8 +69,6 @@ class AppController extends ChangeNotifier {
   Future<void>? _shutdownFuture;
   StreamSubscription<SessionSnapshot>? _stateSubscription;
   StreamSubscription<SessionEvent>? _eventSubscription;
-  StreamSubscription<SessionLog>? _logSubscription;
-  bool _structuredCoreLogs = false;
   String? _nativeCompatibilityError = '原生后端尚未就绪，请稍后重试';
 
   AppConfig get config => _config;
@@ -211,19 +209,13 @@ class AppController extends ChangeNotifier {
 
     _stateSubscription = _host.states.listen(_onState);
     _eventSubscription = _host.events.listen(_onEvent);
-    _logSubscription = _host.logs.listen(_onCoreLog);
     try {
       await _host.start();
       final version = await _host.send('version');
       _nativeVersion = version['version']?.toString() ?? '';
       _nativeWifiRecovery = version['wifiRecovery'] == true;
-      _structuredCoreLogs = version['structuredLogs'] == true;
       logs.add('应用版本：${AppVersion.current.display}', source: 'app/lifecycle');
       logs.add('原生后端版本：$_nativeVersion', source: 'app/lifecycle');
-      logs.add(
-        '核心日志通道：${_structuredCoreLogs ? '结构化回调' : '旧事件回调（兼容）'}',
-        source: 'app/lifecycle',
-      );
       _nativeCompatibilityError = version['compatibilityError'] as String?;
       if (_nativeCompatibilityError != null) {
         _lastError = _nativeCompatibilityError!;
@@ -1137,18 +1129,6 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void _onCoreLog(SessionLog log) {
-    if (_disposed) return;
-    final text = log.text.trimRight();
-    if (text.isEmpty) return;
-    final module = log.module.trim();
-    logs.add(
-      text,
-      level: logLevelFromCore(log.level),
-      source: 'core/${module.isEmpty ? 'core' : module}',
-    );
-  }
-
   void _onState(SessionSnapshot state) {
     if (_disposed) return;
     final previous = _snapshot;
@@ -1192,7 +1172,6 @@ class AppController extends ChangeNotifier {
 
   void _onEvent(SessionEvent event) {
     if (_disposed) return;
-    if (_structuredCoreLogs) return;
     if (event.text.isEmpty) return;
     final level = switch (event.kind) {
       EsfEventKind.error => LogLevel.error,
@@ -1240,7 +1219,6 @@ class AppController extends ChangeNotifier {
     await _wifiNetworkSubscription?.cancel();
     await _stateSubscription?.cancel();
     await _eventSubscription?.cancel();
-    await _logSubscription?.cancel();
     await _host.dispose();
     logs.add('应用关闭：会话宿主已停止', source: 'app/lifecycle');
   }

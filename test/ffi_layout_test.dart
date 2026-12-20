@@ -1,6 +1,5 @@
 import 'dart:ffi';
 
-import 'package:esurfing_app/src/data/log_repository.dart';
 import 'package:esurfing_app/src/ffi/esf_bindings.dart';
 import 'package:esurfing_app/src/ffi/esf_models.dart';
 import 'package:esurfing_app/src/ffi/esf_types.dart';
@@ -18,18 +17,7 @@ void main() {
     });
 
     test('EsfCallbacks 为四个指针', () {
-      final pointerSize = sizeOf<IntPtr>();
       expect(sizeOf<EsfCallbacks>(), 4 * sizeOf<Pointer<Void>>());
-      expect(sizeOf<EsfLogRecord>(), pointerSize == 8 ? 48 : 28);
-    });
-
-    test('核心结构化日志级别映射到 App 级别', () {
-      expect(logLevelFromCore(EsfLogLevel.trace), LogLevel.debug);
-      expect(logLevelFromCore(EsfLogLevel.debug), LogLevel.debug);
-      expect(logLevelFromCore(EsfLogLevel.info), LogLevel.info);
-      expect(logLevelFromCore(EsfLogLevel.warn), LogLevel.warn);
-      expect(logLevelFromCore(EsfLogLevel.error), LogLevel.error);
-      expect(logLevelFromCore(99), LogLevel.info);
     });
 
     test('EsfAbi 与头文件数值宏一致', () {

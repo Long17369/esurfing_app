@@ -11,7 +11,7 @@ credential-free probes; this is not a test of a real campus account.
 Build the current backend separately (NDK 28.2, API 24, x86_64 for the
 emulator or arm64-v8a for an authorized ARM64 device,
 `-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384`) and copy its output to
-an isolated `jni/x86_64/libesurfing.so` directory. Do not reuse the checked-in
+an isolated `jni/x86_64/libesurfing.so` directory. Do not reuse prebuilt/cached
 JNI binaries as evidence for changed backend code. Verify every ELF LOAD
 alignment and the packaged library checksum.
 For ARM64 use `jni/arm64-v8a/libesurfing.so` and `-Ptarget-platform=android-arm64`.

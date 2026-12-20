@@ -56,6 +56,7 @@ app.*.map.json
 .kotlin/
 
 # 本地编出来的原生库（由 tool/build_native.sh 生成，不入库）
+/android/app/src/main/jniLibs/
 /packages/esurfing_native/windows/*.dll
 /packages/esurfing_native/windows/*.dll.a
 /packages/esurfing_native/macos/*.dylib

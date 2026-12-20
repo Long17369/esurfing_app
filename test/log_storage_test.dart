@@ -267,7 +267,7 @@ void main() {
   test('旧三字段日志与带来源的四字段日志双向兼容', () async {
     final logs = repository();
     await logs.init();
-    logs.add('新日志', level: LogLevel.warn, source: 'core/keep');
+    logs.add('新日志', level: LogLevel.warn, source: 'core/event');
     logs.add('细节', level: LogLevel.debug, source: 'app/test');
     await logs.readHistoryPage(0);
     final file = File(logs.logFilePath!);
@@ -282,19 +282,19 @@ void main() {
     expect(page.entries[0].formatted, contains('[INFO] 旧日志'));
     expect(page.entries[1].source, 'app/test');
     expect(page.entries[1].level, LogLevel.debug);
-    expect(page.entries[2].source, 'core/keep');
+    expect(page.entries[2].source, 'core/event');
     expect(page.entries[2].level, LogLevel.warn);
-    expect(page.entries[2].formatted, contains('[WARN] [core/keep] 新日志'));
+    expect(page.entries[2].formatted, contains('[WARN] [core/event] 新日志'));
     final raw = await file.readAsString();
     expect(raw, contains('"debug"'));
-    expect(raw, contains('"core/keep"'));
+    expect(raw, contains('"core/event"'));
     // 旧归档目录与 log-version 仍随版本迁移保留。
-    final next = repository('1.5.0+23');
+    final next = repository('1.5.0+24');
     await next.init();
     expect(await next.oldVersions(), contains('old.1.4.2+19'));
     expect(
       await File(p.join(root.path, 'log-version')).readAsString(),
-      contains('1.5.0+23'),
+      contains('1.5.0+24'),
     );
   });
 }

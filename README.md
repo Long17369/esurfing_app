@@ -356,13 +356,12 @@ Android 平台层还提供 `WifiShell.networkSnapshot()` 和 `WifiShell.networkE
 - 实时页显示本次运行最近 2000 条；点历史图标可按页查看当前版本的磁盘记录。
 - 日志页默认只显示 **INFO** 及以上级别；切换级别会写入配置（`ui.logLevel`），
   重启后保持。日志显示为 `时间 [级别] [来源] 消息`，来源含 App 模块（如
-  `app/state`、`app/keep`、`app/login`、`app/wifi`）和 Core 结构化模块
-  （如 `core/keep`、`core/status`）；日志管理操作（导出、清理、切换级别等）也会
-  写入 `ui/logs`/`app/logs` 审计记录。
-- 接入 Core `esf_set_log_callback` 结构化回调：Core 主动续期、恢复和缺 Error-Code
-  诊断按 Trace/Debug、Info、Warn、Error 映射到 App 的 DEBUG/INFO/WARN/ERROR，
-  默认 INFO 视图可直接看到续期成功/失败与恢复信息；旧事件回调仅在旧库不支持结构
-  化回调时作为兼容路径记录（LOG/BANNER 为 INFO，BLOCK 为 WARN）。
+  `app/state`、`app/keep`、`app/login`、`app/wifi`、`app/session`、`app/account`、
+  `app/lifecycle`）和 Core 事件回调 `core/event`；日志管理操作（导出、清理、切换
+  级别等）也会写入 `ui/logs`/`app/logs` 审计记录。
+- Core 日志只通过 owned 事件回调（`esf_set_owned_event_cb`）进入 App，由 App 按
+  事件类型分级记录：ERROR 记为 ERROR，BLOCK 记为 WARN，LOG/BANNER/STEP/STATUS
+  及未知类型记为 INFO，来源统一为 `core/event`。
 - 关键会话事件按变化记录：状态切换（含前后状态、原因、账号与 SSID 脱敏上下文）、
   登录各阶段、启停保活参数（间隔、43200 秒续期、重试/reauth 阈值、网络绑定）和
   错误阶段；不记录密码、票据、密钥，账号与 SSID 脱敏后写入磁盘。

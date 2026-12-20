@@ -18,9 +18,8 @@ class MemoryLogs extends LogRepository {
 }
 
 class FakeHost extends HostClient {
-  FakeHost({this.compatibilityError, this.structuredLogs = false});
+  FakeHost({this.compatibilityError});
   final String? compatibilityError;
-  final bool structuredLogs;
   int connects = 0;
   Map<String, Object?> lastConnect = {};
   int keepStarts = 0;
@@ -29,14 +28,10 @@ class FakeHost extends HostClient {
   Map<String, Object?> disconnectResult = {'ok': true};
   Future<Map<String, Object?>> Function()? onDisconnect;
   final sessionStates = StreamController<SessionSnapshot>.broadcast(sync: true);
-  final sessionLogs = StreamController<SessionLog>.broadcast(sync: true);
   final sessionEvents = StreamController<SessionEvent>.broadcast(sync: true);
 
   @override
   Stream<SessionSnapshot> get states => sessionStates.stream;
-
-  @override
-  Stream<SessionLog> get logs => sessionLogs.stream;
 
   @override
   Stream<SessionEvent> get events => sessionEvents.stream;
@@ -53,7 +48,6 @@ class FakeHost extends HostClient {
       return {
         'version': '1.3.0+1',
         'wifiRecovery': true,
-        'structuredLogs': structuredLogs,
         'compatibilityError': compatibilityError,
       };
     }
@@ -79,7 +73,6 @@ class FakeHost extends HostClient {
   @override
   Future<void> dispose() async {
     await sessionStates.close();
-    await sessionLogs.close();
     await sessionEvents.close();
     await super.dispose();
   }
@@ -558,47 +551,7 @@ void main() {
   });
 
   group('日志分类与关键事件', () {
-    test('结构化 Core 日志映射级别和来源，启用后旧事件不重复记录', () async {
-      final host = FakeHost(structuredLogs: true);
-      final logs = MemoryLogs();
-      final controller = AppController(
-        configRepository: repository,
-        credentials: FakeCredentials(),
-        logs: logs,
-        host: host,
-      );
-      await controller.initialize();
-      host.sessionLogs.add(
-        const SessionLog(
-          level: EsfLogLevel.trace,
-          module: 'keep',
-          text: '续期细节',
-        ),
-      );
-      host.sessionLogs.add(
-        const SessionLog(
-          level: EsfLogLevel.warn,
-          module: 'keep',
-          text: '续期失败 Error-Code缺失',
-        ),
-      );
-      host.sessionEvents.add(const SessionEvent(EsfEventKind.log, 'duplicate'));
-      await Future<void>.delayed(Duration.zero);
-
-      final core = logs.recent.where((e) => e.source.startsWith('core/'));
-      expect(core.length, 2);
-      expect(core.firstWhere((e) => e.message == '续期细节').level, LogLevel.debug);
-      final warn = core.firstWhere((e) => e.message == '续期失败 Error-Code缺失');
-      expect(warn.level, LogLevel.warn);
-      expect(warn.source, 'core/keep');
-      expect(logs.visible.any((e) => e.message == '续期失败 Error-Code缺失'), true);
-      expect(logs.visible.any((e) => e.message == '续期细节'), false);
-      expect(logs.recent.any((e) => e.message.contains('duplicate')), false);
-      await controller.shutdown();
-      controller.dispose();
-    });
-
-    test('未启用结构化日志时旧事件 LOG/BANNER/BLOCK 按语义分级', () async {
+    test('Core 事件按语义分级并记录 core/event 来源', () async {
       final host = FakeHost();
       final logs = MemoryLogs();
       final controller = AppController(
@@ -609,18 +562,35 @@ void main() {
       );
       await controller.initialize();
       host.sessionEvents.add(const SessionEvent(EsfEventKind.log, '普通日志'));
-      host.sessionEvents.add(const SessionEvent(EsfEventKind.banner, '标题'));
-      host.sessionEvents.add(const SessionEvent(EsfEventKind.block, '警示'));
-      host.sessionEvents.add(const SessionEvent(EsfEventKind.error, '失败'));
+      host.sessionEvents.add(const SessionEvent(EsfEventKind.step, '步骤事件'));
+      host.sessionEvents.add(const SessionEvent(EsfEventKind.status, '状态事件'));
+      host.sessionEvents.add(const SessionEvent(EsfEventKind.banner, '标题事件'));
+      host.sessionEvents.add(const SessionEvent(EsfEventKind.block, '警示事件'));
+      host.sessionEvents.add(const SessionEvent(EsfEventKind.error, '失败事件'));
+      host.sessionEvents.add(const SessionEvent(99, '未知事件'));
       await Future<void>.delayed(Duration.zero);
 
       LogEntry entry(String message) =>
           logs.recent.firstWhere((e) => e.message.contains(message));
       expect(entry('普通日志').level, LogLevel.info);
-      expect(entry('标题').level, LogLevel.info);
-      expect(entry('警示').level, LogLevel.warn);
-      expect(entry('失败').level, LogLevel.error);
-      expect(entry('普通日志').source, 'core/event');
+      expect(entry('步骤事件').level, LogLevel.info);
+      expect(entry('状态事件').level, LogLevel.info);
+      expect(entry('标题事件').level, LogLevel.info);
+      expect(entry('警示事件').level, LogLevel.warn);
+      expect(entry('失败事件').level, LogLevel.error);
+      expect(entry('未知事件').level, LogLevel.info);
+      for (final message in [
+        '普通日志',
+        '步骤事件',
+        '状态事件',
+        '标题事件',
+        '警示事件',
+        '失败事件',
+        '未知事件',
+      ]) {
+        expect(entry(message).source, 'core/event');
+      }
+      expect(entry('失败事件').message, contains('[ERROR] 失败事件'));
       await controller.shutdown();
       controller.dispose();
     });

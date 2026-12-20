@@ -9,21 +9,21 @@ void main() {
     expect(version.major, 1);
     expect(version.minor, 5);
     expect(version.patch, 0);
-    expect(version.build, 23);
+    expect(version.build, 24);
     expect(version.name, '1.5.0');
-    expect(version.buildNumber, '23');
-    expect(version.display, '1.5.0 (23)');
-    expect(version.full, '1.5.0+23');
+    expect(version.buildNumber, '24');
+    expect(version.display, '1.5.0 (24)');
+    expect(version.full, '1.5.0+24');
 
     final pubspec = File('pubspec.yaml').readAsLinesSync();
     final line = pubspec.firstWhere((line) => line.startsWith('version:'));
     final parsed = AppVersion.parse(line.substring('version:'.length).trim());
     expect(parsed, version);
-    expect(parsed.full, '1.5.0+23');
+    expect(parsed.full, '1.5.0+24');
   });
 
   test('版本比较使用数值字段，解析拒绝非四数字格式', () {
-    const current = AppVersion(major: 1, minor: 5, patch: 0, build: 23);
+    const current = AppVersion(major: 1, minor: 5, patch: 0, build: 24);
     expect(
       current.compareTo(
         const AppVersion(major: 1, minor: 5, patch: 0, build: 21),
@@ -36,7 +36,7 @@ void main() {
       ),
       lessThan(0),
     );
-    expect(AppVersion.tryParse('1.5.0+23'), current);
+    expect(AppVersion.tryParse('1.5.0+24'), current);
     expect(AppVersion.tryParse('1.5.0'), isNull);
     expect(AppVersion.tryParse('1.5.0+'), isNull);
   });
