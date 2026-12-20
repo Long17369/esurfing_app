@@ -6,6 +6,7 @@ import 'package:esurfing_app/src/data/config_repository.dart';
 import 'package:esurfing_app/src/data/credential_store.dart';
 import 'package:esurfing_app/src/data/log_repository.dart';
 import 'package:esurfing_app/src/ffi/esf_bindings.dart';
+import 'package:esurfing_app/src/ffi/esf_models.dart';
 import 'package:esurfing_app/src/platform/desktop_shell.dart';
 import 'package:esurfing_app/src/state/app_controller.dart';
 import 'package:esurfing_app/src/state/host_client.dart';
@@ -121,6 +122,43 @@ void main() {
         await expectLater(host.send('version'), throwsStateError);
         controller.dispose();
         if (await directory.exists()) await directory.delete(recursive: true);
+      }
+    });
+  });
+
+  testWidgets('real core streams multi-line login logs without aborting', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final host = HostClient();
+      final coreLogs = <SessionLog>[];
+      final subscription = host.logs.listen(coreLogs.add);
+      try {
+        await host.start();
+        final version = await host.send('version');
+        expect(version['compatibilityError'], isNull);
+        expect(version['structuredLogs'], isTrue);
+        // 本机不可达端口：真实核心在同一次 esf_login_ex 内连续输出多行日志后失败。
+        // 1.5.0+23 在这里第二个回调就 abort（Dart 3.13 isolateGroupBound epilogue）。
+        final reply = await host.send(
+          'connect',
+          const SessionParams(
+            account: 'integration-offline',
+            password: 'not-a-real-password',
+            clientId: 'desktop-integration-check',
+            server: '127.0.0.1',
+            port: 9,
+            preTerm: false,
+          ).toMap(),
+        );
+        expect(reply['ok'], isFalse);
+        // connect 的回复先于宿主处理排队的 listener；再走一轮命令，让日志转发完。
+        await host.send('version');
+        expect(coreLogs.length, greaterThanOrEqualTo(2));
+        expect(coreLogs.every((log) => log.text.isNotEmpty), isTrue);
+      } finally {
+        await host.dispose();
+        await subscription.cancel();
       }
     });
   });

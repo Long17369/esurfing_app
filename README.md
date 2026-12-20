@@ -359,10 +359,14 @@ Android 平台层还提供 `WifiShell.networkSnapshot()` 和 `WifiShell.networkE
   `app/state`、`app/keep`、`app/login`、`app/wifi`）和 Core 结构化模块
   （如 `core/keep`、`core/status`）；日志管理操作（导出、清理、切换级别等）也会
   写入 `ui/logs`/`app/logs` 审计记录。
-- 接入 Core `esf_set_log_callback` 结构化回调：Core 主动续期、恢复和缺 Error-Code
-  诊断按 Trace/Debug、Info、Warn、Error 映射到 App 的 DEBUG/INFO/WARN/ERROR，
-  默认 INFO 视图可直接看到续期成功/失败与恢复信息；旧事件回调仅在旧库不支持结构
-  化回调时作为兼容路径记录（LOG/BANNER 为 INFO，BLOCK 为 WARN）。
+- 接入 Core `esf_set_owned_log_cb`（v1.4.0 起）结构化回调：日志记录所有权交给
+  宿主，经 `NativeCallable.listener` 异步读取后 `esf_free`。Core 主动续期、恢复和
+  缺 Error-Code 诊断按 Trace/Debug、Info、Warn、Error 映射到 App 的
+  DEBUG/INFO/WARN/ERROR，默认 INFO 视图可直接看到续期成功/失败与恢复信息；旧库没有
+  该接口时只用 owned 事件作为兼容路径记录（LOG/BANNER 为 INFO，BLOCK 为 WARN）。
+  不使用借用版 `esf_set_log_callback`：同步的 `NativeCallable.isolateGroupBound` 在
+  Dart 3.13 会让同一次原生调用里随后的 FFI 回调直接 abort（1.5.0+23 登录闪退），
+  且 Dart 3.14 起该 API 默认要求实验性 shared-data；因此统一改用 owned listener。
 - 关键会话事件按变化记录：状态切换（含前后状态、原因、账号与 SSID 脱敏上下文）、
   登录各阶段、启停保活参数（间隔、43200 秒续期、重试/reauth 阈值、网络绑定）和
   错误阶段；不记录密码、票据、密钥，账号与 SSID 脱敏后写入磁盘。

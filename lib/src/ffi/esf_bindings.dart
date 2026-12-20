@@ -296,22 +296,25 @@ class EsfBindings {
   EsfSetOwnedEventCbDart? _ownedEventCb;
   bool _ownedEventProbed = false;
 
-  /// `esf_set_log_callback` 是核心结构化日志接口；旧库没有时退回旧事件日志。
-  EsfSetLogCbDart? get setLogCallback {
-    if (_logCbProbed) return _logCb;
-    _logCbProbed = true;
+  /// `esf_set_owned_log_cb` 是 v1.4.0 新增的；旧库没有时退回 owned 事件日志。
+  /// 不绑定借用版 `esf_set_log_callback`：record 只在回调期间有效，listener 读不到；
+  /// 同步的 isolateGroupBound 在 Dart 3.13 会让同一原生调用里随后的 FFI 回调 abort。
+  EsfSetOwnedLogCbDart? get setOwnedLogCb {
+    if (_ownedLogProbed) return _ownedLogCb;
+    _ownedLogProbed = true;
     try {
-      _logCb = _lib.lookupFunction<EsfSetLogCbNative, EsfSetLogCbDart>(
-        'esf_set_log_callback',
-      );
+      _ownedLogCb = _lib
+          .lookupFunction<EsfSetOwnedLogCbNative, EsfSetOwnedLogCbDart>(
+            'esf_set_owned_log_cb',
+          );
     } on ArgumentError {
-      _logCb = null;
+      _ownedLogCb = null;
     }
-    return _logCb;
+    return _ownedLogCb;
   }
 
-  EsfSetLogCbDart? _logCb;
-  bool _logCbProbed = false;
+  EsfSetOwnedLogCbDart? _ownedLogCb;
+  bool _ownedLogProbed = false;
 
   late final EsfModeOfDart _esfModeOf = _lib
       .lookupFunction<EsfModeOfNative, EsfModeOfDart>('esf_mode_of');
