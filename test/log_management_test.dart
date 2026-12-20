@@ -1,7 +1,7 @@
 import 'package:esurfing_app/src/data/log_repository.dart';
 import 'package:esurfing_app/src/state/app_controller.dart';
 import 'package:esurfing_app/src/ui/logs_page.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _Logs extends LogRepository {

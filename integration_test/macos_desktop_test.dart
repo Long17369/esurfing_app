@@ -9,7 +9,7 @@ import 'package:esurfing_app/src/ffi/esf_bindings.dart';
 import 'package:esurfing_app/src/platform/desktop_shell.dart';
 import 'package:esurfing_app/src/state/app_controller.dart';
 import 'package:esurfing_app/src/state/host_client.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
