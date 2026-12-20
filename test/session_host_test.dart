@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
 
@@ -28,36 +29,52 @@ class FakeBindings extends EsfBindings {
   final bool structuredLogs;
   @override
   bool get supportsWifiRecovery => _wifiRecovery;
-  EsfLogCbDart? logCallback;
+  EsfOwnedLogCbDart? logCallback;
+  int emittedLogs = 0;
 
   @override
-  EsfSetLogCbDart? get setLogCallback => structuredLogs
+  EsfSetOwnedLogCbDart? get setOwnedLogCb => structuredLogs
       ? (client, callback, user) {
-          logCallback = callback.asFunction<EsfLogCbDart>();
+          logCallback = callback.asFunction<EsfOwnedLogCbDart>();
         }
       : null;
 
-  void emitLog(int level, String module, String text, {int event = 1}) {
-    final record = calloc<EsfLogRecord>();
-    final modulePtr = module.toNativeUtf8();
-    final textPtr = text.toNativeUtf8();
-    final stampPtr = '2026-12-18 18:00:00'.toNativeUtf8();
-    try {
-      record.ref
-        ..structSize = sizeOf<EsfLogRecord>()
-        ..abiVersion = EsfAbi.abiVersion
-        ..level = level
-        ..module = modulePtr
-        ..text = textPtr
-        ..timestamp = stampPtr
-        ..event = event;
-      logCallback?.call(nullptr, record);
-    } finally {
-      calloc.free(record);
-      malloc.free(modulePtr);
-      malloc.free(textPtr);
-      malloc.free(stampPtr);
+  /// 模拟核心：record 与 module/text/timestamp 一次 malloc 成同一块内存，
+  /// 所有权交给宿主，宿主读完只 free(record) 一次。
+  void emitLog(
+    int level,
+    String module,
+    String text, {
+    int event = EsfEventKind.log,
+  }) {
+    final callback = logCallback;
+    if (callback == null) return;
+    final header = sizeOf<EsfLogRecord>();
+    final parts = [
+      for (final part in [module, text, '2026-12-18 18:00:00'])
+        [...utf8.encode(part), 0],
+    ];
+    final size = parts.fold(header, (sum, part) => sum + part.length);
+    final block = malloc<Uint8>(size);
+    final bytes = block.asTypedList(size);
+    final fields = <Pointer<Utf8>>[];
+    var offset = header;
+    for (final part in parts) {
+      bytes.setRange(offset, offset + part.length, part);
+      fields.add(Pointer<Utf8>.fromAddress(block.address + offset));
+      offset += part.length;
     }
+    final record = block.cast<EsfLogRecord>();
+    record.ref
+      ..structSize = header
+      ..abiVersion = EsfAbi.abiVersion
+      ..level = level
+      ..module = fields[0]
+      ..text = fields[1]
+      ..timestamp = fields[2]
+      ..event = event;
+    emittedLogs++;
+    callback(nullptr, record);
   }
 
   final List<String> networkOperations = [];
@@ -101,8 +118,9 @@ class FakeBindings extends EsfBindings {
 
   @override
   void destroy(Pointer<EsfClient> client) {
-    // 模拟 destroy 同步停止生产者前产生的最后一条 owned 事件。
+    // 模拟 destroy 同步停止生产者前产生的最后一条 owned 事件/日志。
     event?.call(nullptr, EsfEventKind.status, 'stopped'.toNativeUtf8());
+    emitLog(EsfLogLevel.info, 'status', 'stopped', event: EsfEventKind.status);
     destroyed++;
   }
 
@@ -193,6 +211,7 @@ class FakeBindings extends EsfBindings {
   ) {
     loggedIn++;
     event?.call(nullptr, EsfEventKind.status, 'login'.toNativeUtf8());
+    emitLog(EsfLogLevel.info, 'status', 'login', event: EsfEventKind.status);
     return loginStatus;
   }
 
@@ -380,6 +399,7 @@ void main() {
     final reply = await host.command('connect', params.toMap());
     expect((reply['data'] as Map)['ok'], true);
     expect(bindings.borrowedInstalled, false);
+    expect(bindings.logCallback, isNull);
     await host.close();
     expect(bindings.loggedIn, 1);
     expect(bindings.destroyed, 1);
@@ -431,7 +451,7 @@ void main() {
     }
   });
 
-  test('结构化日志回调同步复制级别/模块/文本并发送给 UI', () async {
+  test('owned 结构化日志经 listener 转发级别/模块/文本，逐条释放并在 dispose 排空', () async {
     final bindings = FakeBindings(structuredLogs: true);
     final host = HostHarness(bindings);
     await host.start();
@@ -440,23 +460,26 @@ void main() {
     final connect = await host.command('connect', params.toMap());
     expect(connect['ok'], true, reason: '${connect['error']}');
     expect(bindings.logCallback, isNotNull);
-    bindings.emitLog(
-      EsfLogLevel.warn,
-      'keep',
-      '续期失败 Error-Code=14',
-      event: EsfEventKind.log,
-    );
+    // 结构化模式只装 owned 日志一个 listener，不再重复投递 owned 事件。
+    expect(bindings.event, isNull);
+    bindings.emitLog(EsfLogLevel.warn, 'keep', '续期失败 Error-Code=14');
     await host.command('startKeep');
-    final logs = host.received
-        .where((m) => m['type'] == 'log')
-        .cast<Map>()
-        .toList();
-    expect(logs, isNotEmpty);
-    expect(logs.last['level'], EsfLogLevel.warn);
-    expect(logs.last['module'], 'keep');
-    expect(logs.last['text'], '续期失败 Error-Code=14');
-    expect(logs.last['timestamp'], '2026-12-18 18:00:00');
+    List<Map> logs() =>
+        host.received.where((m) => m['type'] == 'log').cast<Map>().toList();
+    expect(logs().map((m) => m['text']).toList(), [
+      'login',
+      '续期失败 Error-Code=14',
+    ]);
+    final renew = logs().last;
+    expect(renew['level'], EsfLogLevel.warn);
+    expect(renew['module'], 'keep');
+    expect(renew['timestamp'], '2026-12-18 18:00:00');
+    expect(renew['event'], EsfEventKind.log);
     await host.close();
+    expect(logs().last['text'], 'stopped');
+    expect(host.received.where((m) => m['type'] == 'event'), isEmpty);
+    expect(bindings.emittedLogs, 3);
+    expect(bindings.freed, bindings.emittedLogs);
   });
 
   test('esf_config 映射宿主设置并保留核心默认续期', () async {

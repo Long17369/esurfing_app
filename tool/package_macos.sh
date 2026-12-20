@@ -50,9 +50,10 @@ if grep -q 'com.apple.security.get-task-allow' <<<"$entitlement_dump"; then
   echo "error: release app still contains get-task-allow" >&2
   exit 1
 fi
-if grep -A2 -q 'keychain-access-groups' <<<"$entitlement_dump" &&
-   grep -A2 -q '<string>' <<<"$entitlement_dump"; then
-  echo "error: release app contains a non-empty shared keychain access group" >&2
+# keychain-access-groups 是受限 entitlement：没有描述文件的 ad-hoc 包即使是空数组，
+# 也会在启动时被 AMFI 直接 SIGKILL。凭据走登录钥匙串（usesDataProtectionKeychain: false），不需要它。
+if grep -q 'keychain-access-groups' <<<"$entitlement_dump"; then
+  echo "error: ad-hoc release app must not request keychain-access-groups" >&2
   exit 1
 fi
 if grep -q 'com.apple.security.cs.allow-jit' <<<"$entitlement_dump"; then
